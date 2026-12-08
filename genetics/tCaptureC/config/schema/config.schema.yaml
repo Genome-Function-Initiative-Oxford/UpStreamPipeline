@@ -1,71 +1,109 @@
 $schema: "http://json-schema.org/draft-04/schema#"
 
 _yamldoc_title: Parameter Reference
-_yamldoc_description: All of the parameters available for tuning avocato may be found on this page. It is automatically generated from the general configuration template.
+_yamldoc_description: All of the parameters available for tuning this pipeline may be found on this page. It is automatically generated from the general configuration template.
 
 type: object
 
 properties:
-  conda_env_path:   
+  analysis_name:
     type: string
 
-  email:   
+  keep_intermediate_files:
+    type: string
+    enum: ["True", "False"]
+
+  genome_build:
+    type: string
+    pattern: "^[A-Za-z0-9_]+$"
+
+  genome_fasta:
     type: string
 
-  analysis_name:   
+  bowtie2_index:
     type: string
 
-  hic_pro_output_tag:   
+  chrom_sizes:
     type: string
 
-  genome_build: 
-    type: string
-    enum: [hg19, hg38, mm9, mm10, mm39]
-  
-  genome_path:   
+  restriction_enzyme:
     type: string
 
-  bowtie_index_path:   
+  ligation_site:
     type: string
 
-  genome_size_txt:   
+  bin_size:
+    type: string
+    pattern: "^[0-9]+( *, *[0-9]+)*$"
+
+  origin_fastq_folder:
     type: string
 
-  restriction_enzyme:   
+  capture_target_bed:
     type: string
 
-  ligation_site:   
+  region:
     type: string
 
-  bin_size:   
-    type: string
+  resolution_hp:
+    type: integer
 
-  origin_fastq_folder:   
-    type: string
-
-  capture_target_bed:   
-    type: string
-
-  region:   
-    type: string
-
-  resolution_hp:   
+  lowerPercentile:
     type: number
 
-  lowerPercentile:   
+  upperPercentile:
     type: number
 
-  upperPercentile:   
-    type: number
-  view_point:   
+  view_point:
     type: string
 
-  resolution_vc:   
-    type: number
+  resolution_vc:
+    type: integer
 
-  plotWindow:   
-    type: number
+  plotWindow:
+    type: integer
 
-  condition:   
+  condition:
     type: string
-    
+
+  juicer_memory_gb:
+    type: integer
+    minimum: 1
+
+  bigDataUrl:
+    type: string
+
+  public_output_dir:
+    type: string
+
+  tag_public_output_dir:
+    type: string
+
+  hub_email:
+    type: string
+
+required:
+  - analysis_name
+  - keep_intermediate_files
+  - genome_build
+  - genome_fasta
+  - bowtie2_index
+  - chrom_sizes
+  - restriction_enzyme
+  - ligation_site
+  - bin_size
+  - origin_fastq_folder
+  - capture_target_bed
+  - region
+  - resolution_hp
+  - lowerPercentile
+  - upperPercentile
+  - view_point
+  - resolution_vc
+  - plotWindow
+  - condition
+  - juicer_memory_gb
+  - bigDataUrl
+  - public_output_dir
+  - tag_public_output_dir
+  - hub_email

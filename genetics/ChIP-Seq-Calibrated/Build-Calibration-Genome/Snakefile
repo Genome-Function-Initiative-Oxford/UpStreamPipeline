@@ -1,0 +1,31 @@
+# Build-Calibration-Genome: catenated target + spike-in genome for ChIP-Seq-Calibrated.
+# Input: the fasta files and names of genome1 (target) and genome2 (spike-in) in config/analysis.yaml.
+# Output: the catenated fasta and its bowtie2 index (rules/01_genome.smk).
+# Run from this folder: snakemake --configfile=config/analysis.yaml all --cores 8
+
+import os, sys
+from snakemake.utils import validate
+from snakemake.utils import min_version
+
+min_version("7.0.0")
+
+configfile: "config/analysis.yaml"
+
+validate(config, schema="config/schema/config.schema.yaml")
+
+genome1 = config["genome1"]["name"]
+genome2 = config["genome2"]["name"]
+if genome1 == genome2 or genome1 in genome2 or genome2 in genome1:
+    # ChIP-Seq-Calibrated splits the reads by genome name, so neither name can contain the other.
+    sys.exit("genome1 and genome2 names must be different and neither can contain the other (e.g., \"mm39\" and \"dm6\")")
+
+# Catenated fasta and bowtie2 index prefix (<genome1>.<genome2>): set bowtie2_dir in the ChIP-Seq-Calibrated
+# config to <analysis_name>/<custom_bowtie2_dir>/<genome1>.<genome2>
+custom_index = os.path.join(config["analysis_name"]+os.sep+config["custom_bowtie2_dir"], "%s.%s" % (genome1, genome2))
+custom_fasta = custom_index + ".fa"
+
+include: "rules/01_genome.smk"
+
+rule all:
+    input:
+        rules.custom_genome.output,

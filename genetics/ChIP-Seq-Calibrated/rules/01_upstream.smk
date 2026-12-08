@@ -1,116 +1,105 @@
-samples_r=pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt", header=None)[0]
-if config["single_paired_end"]=="paired":
-    samples_r = [re.sub("_R\d+.fastq.gz", "", sr) for sr in list(samples_r)]
-else:
-    samples_r = [re.sub(".fastq.gz", "", sr) for sr in list(samples_r)]
+# Rules from the fastq files to the downsampled BAMs, bigWigs and peaks: move_fastq, trimming (optional), bowtie2,
+# samtools_sort, mark_duplicates, split_genome, read_counts, downsampling_factor, downsampling, downsampled_index,
+# bam_coverage and peak_caller. Names used here (intermediate, fastq_files, tracks, ...) are defined in the Snakefile.
 
-origin_fastq_raw=pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt", header=None)[0]
-origin_fastq    =[of.split(".fastq.gz")[0] for of in list(origin_fastq_raw)]
+paired = config["single_paired_end"] == "paired"
 
-ext_bowtie2=["_R1.fastq.gz", "_R2.fastq.gz"]
-    
+
 rule move_fastq:
+    # Link each original fastq into the analysis folder (symbolic link, no copy).
     input:
         r1=os.path.join(config["fastq_home_dir"], "{sample_or}.fastq.gz"),
     output:
-        r1=os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample_or}.fastq.gz"),
-    params:
-        config_name=config["analysis_name"],
+        r1=intermediate(os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample_or}.fastq.gz")),
     log:
         os.path.join(config["analysis_name"], "logs/01_move_fastq/{sample_or}.txt"),
     shell:
         """
-            cp {input.r1} {output.r1}
-            echo Copy DONE! >> {log}
+            ln -sf "$(realpath {input.r1})" {output.r1}
+            echo Link DONE! >> {log}
         """
 
 
-rule trimming:
-    input:
-        expand(os.path.join(config["analysis_name"]+os.sep+config["reads"], "{samp}.fastq.gz"), samp=list(origin_fastq)),
-    output:
-        os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample}_qc.txt"),
-    params:
-        cut_bool=config["cutadapters_bool"],
-        end=config["single_paired_end"],
-        in_fastq=os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample}"),
-        info_trim_file=config["analysis_name"]+os.sep+config["trimming_qc"]+os.sep+"Untrimmed.txt",
-        onfig_name=config["analysis_name"],
-        out_fastq=os.path.join(config["analysis_name"]+os.sep+config["trimming"], "{sample}"),
-        out_folder=config["analysis_name"]+os.sep+config["trimming"],
-        threads=4,
-        trimming_PE_extra=config["trimming_PE_extra"],
-        trimming_SE_extra=config["trimming_SE_extra"],
-    log:
-        os.path.join(config["analysis_name"], "logs/02_trimming/{sample}.txt"),
-    shell:
+if config["cutadapters_bool"] == "True":
+
+    # Adapter/quality trimming.
+    #   trimming_tool "fastp"       -> adapters detected automatically (any kit), poly-G tails removed (default)
+    #   trimming_tool "trimmomatic" -> adapters read from adapters/PE.fa or adapters/SE.fa (TruSeq + Nextera)
+    # Paired-end output: <sample>_R1/_R2.fastq.gz + _R1/_R2_orphan.fastq.gz (reads whose mate was discarded).
+    if config["trimming_tool"] == "fastp" and paired:
+        trimming_cmd = """
+            fastp --thread {threads} {params.fastp_extra} \
+                -i {input.r1} -I {input.r2} -o {output.r1} -O {output.r2} \
+                --unpaired1 {output.o1} --unpaired2 {output.o2} \
+                --html {params.report}.html --json {params.report}.json 2> {log}
         """
-            if [ {params.cut_bool} == "True" ]
-            then
-                mkdir -p {params.out_folder}
-                if [ {params.end} == "paired" ]
-                then
-                    trimmomatic PE -threads {params.threads} -trimlog {log} {params.in_fastq}_R1.fastq.gz {params.in_fastq}_R2.fastq.gz {params.out_fastq}_R1.fastq.gz {params.out_fastq}_R1_orphan.fastq.gz {params.out_fastq}_R2.fastq.gz {params.out_fastq}_R2_orphan.fastq.gz {params.trimming_PE_extra}
-                    echo trimming PE DONE! >> {output}
-                else
-                    trimmomatic SE -threads {params.threads} -trimlog {log} {params.in_fastq}.fastq.gz {params.out_fastq}.fastq.gz {params.trimming_SE_extra}
-                    echo trimming SE DONE! >> {output}
-                fi
-            else
-                mkdir -p {params.out_folder}
-                if [ {params.end} == "paired" ]
-                then
-                    cp {params.in_fastq}_R1.fastq.gz {params.out_fastq}_R1.fastq.gz
-                    cp {params.in_fastq}_R2.fastq.gz {params.out_fastq}_R2.fastq.gz
-                    echo Skip trimming PE! >> {output}
-                else
-                    cp {params.in_fastq}.fastq.gz {params.out_fastq}.fastq.gz
-                    echo These fastq files have not been trimmed!!! >> {params.info_trim_file}
-                    echo Skip trimming SE! >> {output}
-                fi
-            fi
+    elif config["trimming_tool"] == "fastp":
+        trimming_cmd = """
+            fastp --thread {threads} {params.fastp_extra} -i {input.r} -o {output.r} \
+                --html {params.report}.html --json {params.report}.json 2> {log}
+        """
+    elif paired:
+        trimming_cmd = """
+            trimmomatic PE -threads {threads} {input.r1} {input.r2} {output.r1} {output.o1} {output.r2} {output.o2} \
+                {params.trimming_PE_extra} 2> {log}
+        """
+    else:
+        trimming_cmd = """
+            trimmomatic SE -threads {threads} {input.r} {output.r} {params.trimming_SE_extra} 2> {log}
         """
 
-        os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample}_qc.txt"),
+    trimming_out = fastq_files(config["trimming"], "{sample}")
+    if paired:
+        trimming_out["o1"] = os.path.join(config["analysis_name"]+os.sep+config["trimming"], "{sample}_R1_orphan.fastq.gz")
+        trimming_out["o2"] = os.path.join(config["analysis_name"]+os.sep+config["trimming"], "{sample}_R2_orphan.fastq.gz")
+
+    rule trimming:
+        # Trim the fastq files of each sample (command chosen above); fastp reports go to QCs/02_trimming.
+        input:
+            **fastq_files(config["reads"], "{sample}"),
+        output:
+            **{read: intermediate(path) for read, path in trimming_out.items()},
+        params:
+            qc_folder=config["analysis_name"]+os.sep+config["trimming_qc"],
+            report=os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample}_fastp"),
+            fastp_extra=config["fastp_extra"],
+            trimming_PE_extra=config["trimming_PE_extra"],
+            trimming_SE_extra=config["trimming_SE_extra"],
+        threads: 4
+        log:
+            os.path.join(config["analysis_name"], "logs/02_trimming/{sample}.txt"),
+        shell:
+            "mkdir -p {params.qc_folder}" + trimming_cmd
+
 
 rule bowtie2:
+    # Alignment to the catenated genome (target + spike-in). Multi-mapping reads (XS tag) are removed, then
+    # samtools_filtering_extra is applied (default: unmapped reads removed).
     input:
+        **fastq_files(aligner_folder, "{sample}"),
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["bowtie2"], "{sample}.bam"),
+        intermediate(os.path.join(config["analysis_name"]+os.sep+config["bowtie2"], "{sample}.bam")),
     params:
-        config_name=config["analysis_name"],
-        sample_p=expand(os.path.join(config["analysis_name"]+os.sep+config["trimming"], "{samples}"), samples=["{sample}%s"%extB for extB in ext_bowtie2]),
-        sample_s=expand(os.path.join(config["analysis_name"]+os.sep+config["trimming"], "{samples}"), samples=["{sample}.fastq.gz"]),
         idx=config["bowtie2_dir"],
-        out_folder=config["bowtie2"],
-        threads="4",
-        end=config["single_paired_end"],
         extra=config["bowtie2_extra"],
         samtools_extra=config["samtools_filtering_extra"],
+    threads: 8
     log:
         os.path.join(config["analysis_name"], "logs/03_bowtie2/{sample}.txt"),
     shell:
-        """
-            mkdir -p {params.config_name}/{params.out_folder}
-            if [ {params.end} == "paired" ]
-            then
-                (bowtie2 --threads {params.threads} -1 {params.sample_p[0]} -2 {params.sample_p[1]} -x {params.idx} {params.extra} | grep -v XS: - | samtools view {params.samtools_extra} -o {output} --output-fmt BAM -) > {log}
-            else
-                (bowtie2 --threads {params.threads} -U {params.sample_s} -x {params.idx} {params.extra} | grep -v XS: - | samtools view {params.samtools_extra} -o {output} --output-fmt BAM -) > {log}
-            fi
-            
-        """
+        "(bowtie2 --threads {threads} " + ("-1 {input.r1} -2 {input.r2}" if paired else "-U {input.r}") +
+        " -x {params.idx} {params.extra} | grep -v XS: - | samtools view {params.samtools_extra} -o {output} --output-fmt BAM -) 2> {log}"
 
 
 rule samtools_sort:
+    # Sort the BAM by coordinate (Snakemake wrapper).
     input:
         os.path.join(config["analysis_name"]+os.sep+config["bowtie2"], "{sample}.bam"),
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["sorted"], "{sample}_sorted.bam"),
+        intermediate(os.path.join(config["analysis_name"]+os.sep+config["sorted"], "{sample}_sorted.bam")),
     log:
         os.path.join(config["analysis_name"], "logs/04_samtools_sort/{sample}.txt"),
     params:
-        config_name=config["analysis_name"],
         extra=config["samtools_sort_extra"],
     threads: 8
     wrapper:
@@ -118,15 +107,15 @@ rule samtools_sort:
 
 
 rule mark_duplicates:
+    # Picard MarkDuplicates (Snakemake wrapper): mark_duplicates_extra sets whether duplicates are removed.
     input:
         os.path.join(config["analysis_name"]+os.sep+config["sorted"], "{sample}_sorted.bam"),
     output:
-        bam=os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"),
+        bam=intermediate(os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam")),
         metrics=os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_sorted_metrics.txt"),
     log:
         os.path.join(config["analysis_name"], "logs/05_mark_duplicates/{sample}.txt"),
     params:
-        config_name=config["analysis_name"],
         extra=config["mark_duplicates_extra"],
     resources:
         mem_mb=1024,
@@ -134,142 +123,168 @@ rule mark_duplicates:
         "v1.3.2/bio/picard/markduplicates"      
 
 
+# BAM of one sample split by genome: <sample>_sorted_dedup_<genome or spikein>.bam
+split_bam = os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_{g}.bam")
+
 rule split_genome:
+    # Split the BAM into target genome and spike-in, removing the "<genome>_" prefix that Build-Calibration-Genome
+    # added to the chromosome names (mm39_chr1 -> chr1).
     input:
         os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"),
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup.bam"),
+        g=intermediate(split_bam.replace("{g}", genome)),
+        s=intermediate(split_bam.replace("{g}", spikein)),
     params:
-        config_name=config["analysis_name"],
-        g=config["genome"],
-        s=config["spikein"],
-        bg=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["genome"]),
-        bs=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["spikein"]),
+        g=genome,
+        s=spikein,
+    threads: 4
     log:
         os.path.join(config["analysis_name"], "logs/06_split_genome/{sample}.log"),
     shell:
         """
-            cp {input} {output}
-            samtools view -h {input} | grep -v {params.s} | sed s/{params.g}\_chr/chr/g | samtools view -bhS - > {params.bg}
-            samtools view -h {input} | grep -v {params.g} | sed s/{params.s}\_chr/chr/g | samtools view -bhS - > {params.bs}
+            (samtools view -h -@ {threads} {input} | grep -v {params.s} | sed s/{params.g}_//g | samtools view -@ {threads} -b -o {output.g} -) 2> {log}
+            (samtools view -h -@ {threads} {input} | grep -v {params.g} | sed s/{params.s}_//g | samtools view -@ {threads} -b -o {output.s} -) 2>> {log}
         """        
 
 
 rule read_counts:
+    # Reads in the BAM, in the target genome and in the spike-in: "<sample> <total> <genome> <spike-in>".
     input:
-        b1=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup.bam"),
+        total=os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"),
+        g=split_bam.replace("{g}", genome),
+        s=split_bam.replace("{g}", spikein),
     output:
-        rc=os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"),
-    params:
-        config_name=config["analysis_name"],
-        b2=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["genome"]),
-        b3=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["spikein"]),
+        os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"),
+    threads: 4
     log:
         os.path.join(config["analysis_name"], "logs/07_read_counts/{sample}.log"),
+    # One count per variable: a failing samtools stops the rule (inside echo it would leave an empty count).
     shell:
         """
-            echo {wildcards.sample} $(samtools view -c -t 56 {input.b1}) $(samtools view -c -t 56 {params.b2}) $(samtools view -c -t 56 {params.b3}) >> {output.rc}
+            total=$(samtools view -c -@ {threads} {input.total} 2>> {log})
+            target=$(samtools view -c -@ {threads} {input.g} 2>> {log})
+            spike=$(samtools view -c -@ {threads} {input.s} 2>> {log})
+            echo {wildcards.sample} $total $target $spike > {output}
         """
 
 
+downsampling_table = os.path.join(config["analysis_name"]+os.sep+config["downsampling_factor"], "downsamplingCalculations.txt")
+
+# Table with one row per track (SAMPLE column) and its DOWNSAMPLE_FACTOR.
 rule downsampling_factor:
+    # Downsampling factor of each track from the spike-in read counts (scripts/downSampling_calc.py, see README).
     input: 
-        expand(os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"), sample=list(samples_r)),
+        expand(os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"), sample=samples_r),
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["downsampling_factor_log"], "downsamplingCalculations.txt"),
+        downsampling_table,
     params:
-        config_name=config["analysis_name"],
-        input_provided=config["input_provided"],
+        script=os.path.join(workflow.basedir, "scripts/downSampling_calc.py"),
+        chips=" ".join("--chip %s" % chip for chip in chip_samples),
+        inputs=" ".join("--input %s %s %s" % (chip, inp, input_track[chip]) for chip, inp in chip_input.items()),
+    log:
+        os.path.join(config["analysis_name"], "logs/08_downsampling_factor/downsampling_factor.txt"),
     shell:
-        """
-            python scripts/downSampling_calc.py {params.config_name} {params.input_provided}
-            echo down-sampling calculation DONE! >> {output}
-        """
+        "python {params.script} --counts {input} {params.chips} {params.inputs} --output {output} 2> {log}"
 
 
 rule downsampling:
+    # Downsample the target-genome or spike-in BAM of one track by its DOWNSAMPLE_FACTOR (sambamba, fixed seed).
     input:
-        ds=os.path.join(config["analysis_name"]+os.sep+config["downsampling_factor_log"], "downsamplingCalculations.txt"),
-        rc=os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"),
+        bam=lambda wildcards: split_bam.format(sample=tracks[wildcards.track][0], g=wildcards.g),
+        table=downsampling_table,
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["downsampling_log"], "{sample}_sorted_dedup_downsampled.txt"),
+        downsampled_bam,
+    threads: 4
+    log:
+        os.path.join(config["analysis_name"], "logs/09_downsampling/{track}_{g}.txt"),
+    run:
+        table = pd.read_csv(input.table, sep="\t")
+        factor = table.loc[table["SAMPLE"] == wildcards.track, "DOWNSAMPLE_FACTOR"]
+        if len(factor) != 1:
+            raise ValueError("Expected one DOWNSAMPLE_FACTOR for %s in %s, found %d" % (wildcards.track, input.table, len(factor)))
+        shell("sambamba view -h -t {threads} -f bam --subsampling-seed=123 -s %s {input.bam} -o {output} 2> {log}" % factor.iloc[0])
+        shell("echo Downsampling factor: %s, reads after downsampling: $(samtools view -c -@ {threads} {output}) >> {log}" % factor.iloc[0])
+
+
+rule downsampled_index:
+    # Index of each downsampled BAM (needed by bamCoverage and kept as a final file).
+    input:
+        downsampled_bam,
+    output:
+        downsampled_bam+".bai",
     params:
-        config_name=config["analysis_name"],
-        input_provided=config["input_provided"],
-        i1=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["genome"]),
-        i2=os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup_%s.bam"%config["spikein"]),
-        o1=os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{sample}_sorted_dedup_downsampled_%s.bam"%config["genome"]),
-        o2=os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{sample}_sorted_dedup_downsampled_%s.bam"%config["spikein"]),
-        t2=os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{sample}_%s_read_count_after_downsampling.txt"%config["spikein"]),
-        ds=os.path.join(config["analysis_name"]+os.sep+config["downsampling_factor"], "downsamplingCalculations.txt"),
+        extra=config["samtools_index_extra"],
+    threads: 4
+    log:
+        os.path.join(config["analysis_name"], "logs/09_downsampling/{track}_{g}_index.txt"),
     shell:
-        """
-            DOWNSAMPLING_FACTOR="`grep {wildcards.sample} {params.ds} | cut -f 10 -`"
-            
-            mkdir -p {params.config_name}/results/09_downsampling
-            
-            sambamba view -h -t 56 -f bam --subsampling-seed=123 -s $DOWNSAMPLING_FACTOR {params.i1} -o {params.o1}
-            sambamba view -h -t 56 -f bam --subsampling-seed=123 -s $DOWNSAMPLING_FACTOR {params.i2} -o {params.o2} 
-            
-            DOWNSAMP_COUNT="`sambamba view -c -t 56 {params.o2}`"
-            echo $DOWNSAMP_COUNT
-            echo Read count after downsampling is: $DOWNSAMP_COUNT >> {params.t2}
-            
-            echo down-sampling DONE! >> {output}
-        """
+        "samtools index -@ {threads} {params.extra} {input} 2> {log}"
 
 
+# bigWig of each downsampled BAM (target genome and spike-in).
+#   normalisation "None" -> no normalisation: the spike-in downsampling is the calibration (default)
+#   normalisation "RPKM" -> bamCoverage --normalizeUsing RPKM (removes the calibration; needed by LanceOtron)
+# Paired-end reads are always extended to the fragment (--extendReads).
 rule bam_coverage:
     input:
-        os.path.join(config["analysis_name"]+os.sep+config["downsampling_log"], "{sample}_sorted_dedup_downsampled.txt"),
+        bam=downsampled_bam,
+        bai=downsampled_bam+".bai",
     output:
-        os.path.join(config["analysis_name"]+os.sep+config["bam_coverage_log"], "{sample}_downsampled.txt"),
+        bigwig,
     params:
-        config_name=config["analysis_name"],
-        i1=os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{sample}_sorted_dedup_downsampled_%s.bam"%config["genome"]),
-        i2=os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{sample}_sorted_dedup_downsampled_%s.bam"%config["spikein"]),
-        o1=os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_sorted_dedup_downsampled_%s.bw"%config["genome"]),
-        o2=os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_sorted_dedup_downsampled_%s.bw"%config["spikein"]),
-        extra1=config["bam_coverage_params1"],
-        extra2=config["bam_coverage_params2"],
-        end=config["single_paired_end"],
+        bin_size=config["bam_coverage_bin_size"],
+        extend_reads="--extendReads" if paired else "",
+        norm="--normalizeUsing RPKM" if config["normalisation"] == "RPKM" else "",
+        extra=config["bam_coverage_extra"],
+    threads: 4
+    log:
+        os.path.join(config["analysis_name"], "logs/10_bam_coverages/{track}_{g}.txt"),
     shell:
-        """
-            mkdir -p {params.config_name}/results/10_bam_coverages
-            
-            if [ {params.end} == "paired" ]
-            then
-                bamCoverage -b {params.i1} -o {params.o1} {params.extra1} {params.extra2}
-                bamCoverage -b {params.i2} -o {params.o2} {params.extra1} {params.extra2}
-            else
-                bamCoverage -b {params.i1} -o {params.o1} {params.extra1}
-                bamCoverage -b {params.i2} -o {params.o2} {params.extra1}
-            fi
-            
-            echo {wildcards.sample} bam_coverage DONE! >> {output}
-        """
+        "bamCoverage -b {input.bam} -o {output} -p {threads} -bs {params.bin_size} {params.extend_reads} {params.norm} {params.extra} 2> {log}"
 
 
-rule peak_lanceotron:
-    input:
-        os.path.join(config["analysis_name"]+os.sep+config["bam_coverage_log"], "{sample}_downsampled.txt"),
-    output:
-        os.path.join(config["analysis_name"]+os.sep+config["peaks_log"], "{sample}_downsampled.txt"),
-    params:
-        config_name=config["analysis_name"],
-        b1=os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_sorted_dedup_downsampled_%s.bw"%config["genome"]),
-        b2=os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_sorted_dedup_downsampled_%s.bw"%config["spikein"]),
-        folder=os.path.join(config["analysis_name"]+os.sep+config["peaks"]),
-        bam_coverage=config["bam_coverage_params1"],
-    shell:
-        """
-            if [ "{params.bam_coverage}" == "-bs 1 --normalizeUsing RPKM"  ]
-            then
-                lanceotron callPeaks {params.b1} -f {params.folder}
-                lanceotron callPeaks {params.b2} -f {params.folder}
-                echo {wildcards.sample} peak calling DONE! >> {output}
-            else
-                echo lanceotron peak calling, skipped because -bs 1 --normalizeUsing RPKM are different from default settings >> {output}
-            fi
-        """  
+# Peak calling on the target genome of each ChIP sample (output file name: peak_file, defined in the Snakefile).
+if config["peak_caller"] == "macs3":
 
+    def macs3_input(wildcards):
+        # Downsampled target-genome BAM of the ChIP sample, and of its input (control) if input_provided.
+        files = {"bam": downsampled_bam.format(track=wildcards.sample, g=genome)}
+        if wildcards.sample in chip_input:
+            files["control"] = downsampled_bam.format(track=input_track[wildcards.sample], g=genome)
+        return files
+
+    rule peak_caller:
+        # MACS3 on the BAM. Paired-end: -f BAMPE (fragments defined by both mates); single-end: -f BAM.
+        input:
+            unpack(macs3_input),
+        output:
+            peak_file,
+        params:
+            # -c: the downsampled input of the ChIP sample, when there is one
+            control=lambda wildcards, input: "-c %s" % input.control if "control" in input.keys() else "",
+            format="BAMPE" if paired else "BAM",
+            # Effective genome size: MACS3 shortcut "hs" for human (hg*), otherwise "mm" (mouse)
+            gsize="hs" if genome.startswith("hg") else "mm",
+            extra=config["macs3_extra"],
+            folder=config["analysis_name"]+os.sep+config["peaks"],
+            name="{sample}_%s"%genome,
+        log:
+            os.path.join(config["analysis_name"]+os.sep+config["peaks_log"], "{sample}_%s.txt"%genome),
+        shell:
+            "macs3 callpeak -t {input.bam} {params.control} -f {params.format} -g {params.gsize} {params.extra} "
+            "--outdir {params.folder} -n {params.name} 2> {log}"
+
+else:
+
+    rule peak_caller:
+        # LanceOtron on the target-genome bigWig (needs 1-bp bins normalised by RPKM, checked in the Snakefile).
+        input:
+            bigwig.replace("{track}", "{sample}").replace("{g}", genome),
+        output:
+            peak_file,
+        params:
+            folder=config["analysis_name"]+os.sep+config["peaks"],
+        log:
+            os.path.join(config["analysis_name"]+os.sep+config["peaks_log"], "{sample}_%s.txt"%genome),
+        shell:
+            "lanceotron callPeaks {input} -f {params.folder} > {log} 2>&1"

@@ -1,119 +1,183 @@
 ###################################################################################################################
+#################################### CONFIGURATION FILE FOR CATCH-UP ##############################################
+###################################################################################################################
+#
+# CATCH-UP processes bulk ChIP-seq, ATAC-seq or DNase-seq reads (fastq files) into aligned reads (BAM), coverage
+# tracks (bigWig), peaks and UCSC tracks.
+#
+# HOW TO RUN (no coding needed; run every command in a terminal, from the CATCH-UP folder):
+#
+#   1. Only once: create the conda environment of this repository (see the main README):
+#          mamba env create --file=../../envs/upstream.yml
+#
+#   2. Put all your fastq files (.fastq.gz) in one folder and list your samples in the text files of the CATCH-UP
+#      folder (one name per line, no empty lines, no spaces):
+#        - 1_fastqfile_home_dir.txt: every fastq file WITHOUT _R1.fastq.gz / _R2.fastq.gz (paired-end) or
+#          .fastq.gz (single-end). E.g., for Sample1_L001_R1.fastq.gz and Sample1_L001_R2.fastq.gz write:
+#              Sample1_L001
+#        - 2_fastqfile_concat.txt (only with concatenate_fastq: "True"): the name each group of files is joined
+#          into, e.g. "Sample1" joins Sample1_L001 and Sample1_L002 into one sample "Sample1".
+#        - 3_merge_bams.txt (only with merge_bams: "True"): the name each group of samples is merged into,
+#          e.g. "Ctrl" merges Ctrl_rep1 and Ctrl_rep2.
+#      A name matches the files that start with it followed by "_": "Sample1" matches Sample1_L001, not Sample10_L001.
+#
+#   3. Edit this file: replace every value written as <...> and check the others. Rules:
+#        - keep the double quotes around text values, e.g. "hg38";
+#        - yes/no options are written "True" or "False", with the quotes and the capital letter;
+#        - write full paths (starting with /) and no "/" at the end of a folder;
+#        - do not change the names on the left of ":" and the "Folders (DO NOT touch)" section.
+#
+#   4. Check without running anything (dry run): it lists the steps that would run, or says what is wrong:
+#          conda activate upstream
+#          snakemake --configfile=config/analysis.yaml all --cores 2 -n
+#
+#   5. Run: edit submit.sh (fill in the <...> fields: partition, email, conda path) and submit it to the cluster:
+#          sbatch submit.sh
+#
+#   6. The results are in the folder named as analysis_name (below): results/, QCs/ (quality reports; open the
+#      *_multiqc.html files in a browser) and logs/ (one log per step: look here if a step fails).
+#      If the run stops (e.g., time limit), submit it again: it continues from where it stopped.
+#
+# IMPORTANT: the sample lists are read only the first time; after changing them for an existing analysis_name,
+# delete <analysis_name>/results/00_fastq_home_dir/ (or use a new analysis_name).
+#
+###################################################################################################################
+
+###################################################################################################################
 ############################################### User defined params ###############################################
 ###################################################################################################################
 
-### analysis_name: your analysis must have a unique name. This name will be both the name of your configuration file, and the name of the folder with all analysis
+### analysis_name: name of the folder (created inside CATCH-UP) where all the results are written. Use a new name
+### for each analysis, without spaces, e.g. "ChIP_H3K27ac_2026".
 analysis_name: "analysis"
 
-### fastq_home_dir: specify the directory containing the original fastq files
+### fastq_home_dir: full path of the folder that contains your fastq.gz files (the files listed in
+### 1_fastqfile_home_dir.txt), e.g. "/path/to/myproject/fastq"
 fastq_home_dir: "<path-to-fastq-files-directory>"
 
-### single_paired_end: specify if reads are single or paired end ('single' or 'paired')
+### single_paired_end: "paired" if each sample has two files (_R1 and _R2), "single" if it has one file
 single_paired_end: "paired"
 
-### concatenate_fastq: specify if you want to concatenate the reads ('True' or 'False')
+### concatenate_fastq: "True" to join the files of the same sample sequenced on several lanes or runs (groups
+### listed in 2_fastqfile_concat.txt); "False" if each line of 1_fastqfile_home_dir.txt is already one sample
 concatenate_fastq: "True"
 
-### cutadapters_bool: specify if you want to trim the reads ('True' or 'False')
+### cutadapters_bool: "True" to remove the sequencing adapters from the reads (recommended); "False" to skip it
 cutadapters_bool: "True"
 
-### aligner: specify the aligner to use ('bowtie2' or 'bwa-mem2')
+### trimming_tool: program that removes the adapters (only with cutadapters_bool: "True"): "fastp" or "trimmomatic"
+###   fastp       (recommended): finds the adapters itself for any library kit (e.g., TruSeq for ChIP-seq, Nextera
+###                              for ATAC-seq) and removes poly-G tails (NovaSeq/NextSeq). Extra options: fastp_extra.
+###   trimmomatic              : uses the TruSeq + Nextera adapter files in adapters/. Extra options:
+###                              trimming_SE_extra / trimming_PE_extra.
+trimming_tool: "fastp"
+
+### aligner_algorithm: program that aligns the reads to the genome: "bowtie2" or "bwa-mem2". It must match the index
+### given in aligner_dir.
 aligner_algorithm: "bowtie2"
 
-### aligner_dir: specify directory where aligner genome is located (do not include final slash '/' at the end of the path)
-aligner_dir: "/<path>/Bowtie2Index/genome"
+### aligner_dir: genome index of the aligner: its full path followed by the index name (no "/" at the end). With
+### Reference_Genomes (in this repository): "/<path>/results/bowtie2/<genome>" or "/<path>/results/bwa-mem2/<genome>"
+aligner_dir: "/<path>/results/bowtie2/hg38"
 
-### genome_built_version: version of the built genome. It must be consistent with the aligner_dir chosen
+### genome_built_version: name of the genome of the index (e.g., "hg38", "mm39"); it is added to the file names
 genome_built_version: "hg38"
 
-### merge_bams: specify if you want to merge the bam files ('True' or 'False')
+### merge_bams: "True" to also merge the samples of each group in 3_merge_bams.txt (e.g., replicates) into one
+### BAM, bigWig and peak set; "False" to keep every sample separate
 merge_bams: "False"
 
-### peak_caller: specify peak caller between lanceotron and macs2
-peak_caller: "lanceotron" 
+### peak_caller: program that finds the peaks: "macs3" or "lanceotron"
+###   macs3      (default): run on the BAM file (paired-end: -f BAMPE). Extra options: macs3_extra.
+###   lanceotron          : run on the bigWig, which must have 1-bp bins normalised by RPKM
+###                         (normalisation: "RPKM" and bam_coverage_bin_size: 1), otherwise the pipeline stops.
+peak_caller: "macs3"
 
-### bigDataUrl: specify the location for public bigWigs and this is the link you can copy and paste into UCSC
-### NB: url must end with a slash '/'
-bigDataUrl: "https://<path>/"
+### normalisation: how the bigWig coverage tracks are scaled, so that samples can be compared: "ZEN" or "RPKM"
+###   ZEN  (default): Zone Equalisation Normalisation (tools/ZEN_norm) of the unnormalised bamCoverage bigWig
+###   RPKM          : bamCoverage --normalizeUsing RPKM (required by peak_caller: "lanceotron")
+normalisation: "ZEN"
+### zen_blacklist: BED file of blacklisted regions masked by ZEN (recommended, e.g., the ENCODE blacklist of your
+### genome, full path); leave empty ("") to run ZEN without a blacklist
+zen_blacklist: ""
+
+### bigDataUrl: web address (URL) of the public folder (public_output_dir/tag_public_output_dir), used in
+### trackDb.txt: each track points to <bigDataUrl>/<file>
+### (e.g., "https://<web-server>/<public-folder>/<tag>"). Without a public folder,
+### leave the example value.
+bigDataUrl: "https://<path>"
 
 
 
 ###################################################################################################################
-########################################## Copy/Move folders (Optional) ###########################################
+############################################ Public folder (Optional) ##############################################
 ###################################################################################################################
 
-### move_output_files: specify if you want to output files ('True' or 'False')
-move_output_files: "False"
-### Specify the directory where final files must be moved (do not include final slash '/' at the end of the path)
-output_dir:        "<path-to-output-directory>"
-### Specify name of new directory that will be created in the ouput directory
-tag_output_dir:    "<tag-output-directory>"
-
-###################################################################################################################
-
-######### LEAVE move_bw_public_folder EQUAL TO "False" IF YOU DO NOT HAVE ACCESS TO A PUBLIC FOLDER!!!
-### move_bw_public_folder: specify if you want to move the output files in a public folder ('True' or 'False')
-### This is required for visualisation on Multi Locus View or UCSC genome browser
-move_bw_public_folder: "False"
-### Specify public directory where bw files must be copied (do not include final slash '/' at the end of the path)
-public_output_dir:     "<path-to-output-directory>"
-### Specify name of new directory that will be created in the ouput directory
+### public_output_dir: public directory where the bigWigs and peaks (bigBed) are copied, together with a UCSC track hub
+### (hub.txt), for visualisation on UCSC: paste <bigDataUrl>/hub.txt in UCSC (My Data > Track Hubs > Connected Hubs).
+### Do not include final slash '/' at the end of the path. Leave it empty ("") if you do not have access to a public
+### folder: the files are then not copied anywhere.
+public_output_dir:     ""
+### tag_public_output_dir: name of the new directory created inside public_output_dir (also the name of the UCSC
+### hub), without spaces
 tag_public_output_dir: "<tag-output-directory>"
+### hub_email: contact email written in the UCSC hub (hub.txt), required by UCSC when public_output_dir is set
+hub_email:             ""
 
 
 
 ###################################################################################################################
 ######################################### Optional rule params (Optional) #########################################
 ###################################################################################################################
+# The defaults below suit most data: change them only if you know the program's options (see its documentation).
 
-### Option to modify cutadapt parameters (see trimmomatic user manual)
+### fastp_extra: extra fastp options (only with trimming_tool: "fastp")
+fastp_extra:                "--detect_adapter_for_pe --trim_poly_g"
+
+### trimming_SE_extra / trimming_PE_extra: extra trimmomatic options (only with trimming_tool: "trimmomatic"),
+### for single-end and paired-end reads
 trimming_SE_extra:          "ILLUMINACLIP:adapters/SE.fa:2:40:15 SLIDINGWINDOW:4:20" # if single_paired_end == 'single'
 trimming_PE_extra:          "ILLUMINACLIP:adapters/PE.fa:2:40:15 SLIDINGWINDOW:4:20" # if single_paired_end == 'paired'
 
-### Option to modify aligner parameters
+### aligner_extra: extra options of the aligner (bowtie2 or bwa-mem2)
 aligner_extra: ""
 
-### Option to modify filtering
+### filtering_extra: samtools view options that filter the aligned reads (paired-end only; single-end reads are not
+### filtered). Default: keep mapped, properly paired reads with mapping quality >= 30.
 filtering_extra :           "-bShuF 4 -f 3 -q 30"
 
-### Option to modify samtools_sort parameters
+### samtools_sort_extra: extra samtools sort options (default: 4 GB of memory per thread)
 samtools_sort_extra:        "-m 4G"
 
-### Option to modify mark_duplicates parameters
+### mark_duplicates_extra: extra Picard MarkDuplicates options. Default: duplicates are marked but kept; write
+### "--REMOVE_DUPLICATES True" to remove them.
 mark_duplicates_extra:      "--REMOVE_DUPLICATES False"
 
-### Option to modify samtools_index parameters
+### samtools_index_extra: extra samtools index options
 samtools_index_extra:        ""
 
-### bam_coverage_params: option to modify bam_covarage parameters (default for Lanceotron)
-bam_coverage_params1:        "-bs 1 --normalizeUsing RPKM"
-bam_coverage_params2:        "--extendReads"
+### bam_coverage_bin_size: bigWig resolution, in bp (1 = every base; LanceOtron needs 1)
+bam_coverage_bin_size:       1
+### bam_coverage_extra: extra bamCoverage options. Paired-end reads are always extended (--extendReads);
+### for single-end reads you can add "--extendReads <fragment length>" here (e.g., for ChIP-seq).
+bam_coverage_extra:          ""
 
-### macs2_extraX: option to modify macs2 parameters
-macs2_extra1: "--format AUTO -g hs -q 0.05"
-macs2_extra2: "-B --call-summits"
+### macs3_extra: extra MACS3 callpeak options (-t, -f, --outdir and -n are set by the pipeline)
+###   -g: effective genome size ('hs' human, 'mm' mouse, or a number): change it for a non-human genome.
+###   --broad is not supported (no narrowPeak output).
+macs3_extra: "-g hs -q 0.05 --call-summits"
 
 
 
 ###################################################################################################################
-############################################ Clean folders (Optional) #############################################
+######################################## Intermediate files (Optional) ############################################
 ###################################################################################################################
 
-### delete_intermediate_files: specify if you want to delete intermediate files ('True' or 'False')
-delete_intermediate_files: "True"
-
-### Specify what output must be removed before moving output files ('False' = keep, 'True' = remove)
-single_paired_folder_rm: "False"
-reads_rm:                "True"
-trimming_rm:             "True"
-aligner_rm:              "True"
-filtering_rm:            "True"
-sorted_rm:               "True"
-duplicates_rm:           "True"
-merge_rm:                "False"
-bam_coverage_rm:         "False"
-peaks_rm:                "False"
-track_rm:                "False"
+### keep_intermediate_files: "False" (default) = intermediate files are deleted automatically as soon as no step
+### needs them anymore (fastq links, concatenated/trimmed fastq, aligned/filtered/sorted/deduplicated BAMs).
+### Always kept: final BAMs (+ .bai), bigWigs, peaks, QC reports and trackDb.
+### "True" = keep everything (same as running snakemake with --notemp).
+keep_intermediate_files: "False"
 
 
 
@@ -151,5 +215,3 @@ peaks:                "results/09_peak_calling"
 peaks_log:            "logs/09_peak_calling/"
 
 track:                "results/10_track"
-
-cleaning:             "results/"

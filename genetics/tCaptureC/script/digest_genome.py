@@ -12,12 +12,17 @@
 Script to extract restriction fragment from a fasta file and output a BED file
 """
 
+# Copy of HiC-Pro's bin/utils/digest_genome.py (only change: raw string in re.sub). Called by the digest_genome
+# rule: digest_genome.py -r <enzyme or motif> -o <fragments.bed> <genome.fa>
+# Output BED: chr, start, end, HIC_<chr>_<n>, 0, + (one line per restriction fragment).
+
 import argparse
 import re
 import os
 import sys
 import numpy as np
 
+# Cut site of the known enzymes ("^" marks the cutting position).
 RE_cutsite = {
     "mboi": ["^GATC"],
     "dpnii": ["^GATC"],
@@ -25,6 +30,7 @@ RE_cutsite = {
     "hindiii": ["A^AGCTT"]}
 
 
+# Cut positions on each chromosome (0-based): match position of each motif plus its offset.
 def find_re_sites(filename, sequences, offset):
     with open(filename, 'r') as infile:
         chr_id = None
@@ -88,6 +94,7 @@ def find_chromsomose_lengths(reference_filename):
     return chromosome_names, np.array(chromosome_lengths)
 
 
+# Expand each N of a motif into A, C, G and T (all possible motifs).
 def replaceN(cs):
     npos = int(cs.find('N'))
     cseql = []
@@ -149,7 +156,7 @@ if __name__ == "__main__":
                 sys.exit(-1)
 
         offset.append(offpos)
-        sequences.append(re.sub('\^', '', cseq))
+        sequences.append(re.sub(r'\^', '', cseq))
 
     # replace all N in restriction motif
     sequences_without_N = []
@@ -173,6 +180,7 @@ if __name__ == "__main__":
     contig_names, all_indices = find_re_sites(filename, sequences,  offset=offset)
     _, lengths = find_chromsomose_lengths(filename)
 
+    # Fragments run from the chromosome start to the first cut, between consecutive cuts, and to the chromosome end.
     valid_fragments = []
     for i, indices in enumerate(all_indices):
         valid_fragments_chr = np.concatenate(

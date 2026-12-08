@@ -1,4 +1,12 @@
-import os, sys, shutil
+# Bulk-RNA-seq: bulk RNA-seq pipeline (derived from CATCH-UP, which shares most of this logic).
+# Steps: link the fastq files -> concatenate lanes (optional) -> trim adapters (optional) -> align (STAR)
+# -> sort -> merge replicates (optional) -> mark duplicates -> bigWig (RPKM or ZEN) and gene counts
+# (featureCounts) -> UCSC trackDb and track hub. QC: FastQC, samtools stats and MultiQC.
+# Inputs: config/analysis.yaml and the sample lists 1_fastqfile_home_dir.txt, 2_fastqfile_concat.txt and
+# 3_merge_bams.txt in this folder. Run it from this folder:
+#   snakemake --configfile=config/analysis.yaml all --cores 2
+
+import os, sys, shutil, re
 import pandas as pd
 from snakemake.utils import validate
 from snakemake.utils import min_version
@@ -7,15 +15,24 @@ min_version("7.0.0")
 
 configfile: "config/analysis.yaml"
 
+# Check the config against the schema (allowed keys, types and "True"/"False" values).
 validate(config, schema="config/schema/config.schema.yaml")
     
 if config["single_paired_end"] not in ['single', 'paired']:
-    print("config['single_paired_end'] must be 'single' or 'paired'!")
-    sys.exit()
+    sys.exit("config['single_paired_end'] must be 'single' or 'paired'!")
     
+# Sample lists. The plain lists in this folder hold sample names only (no _R1/_R2, no .fastq.gz):
+#   1_fastqfile_home_dir.txt  fastq files in fastq_home_dir, one name per line
+#   2_fastqfile_concat.txt    prefixes whose lanes/runs are concatenated (only with concatenate_fastq "True")
+#   3_merge_bams.txt          prefixes whose BAMs are merged (only with merge_bams "True")
+# They are copied, with full fastq file names, into <analysis_name>/<single_paired_folder>, and the rest of
+# the pipeline reads those copies. Each copy is written only if it does not exist yet: after editing a list,
+# delete its copy (and samples.csv) for the change to reach an existing analysis folder.
 if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]):
     os.makedirs(config["analysis_name"]+os.sep+config["single_paired_folder"])    
     
+# Full fastq file names: <name>_R1.fastq.gz and <name>_R2.fastq.gz (paired-end) or <name>.fastq.gz (single-end).
+# 2_fastqfile_concat.txt is expanded in the same way, but only when 1_fastqfile_home_dir.txt is written.
 if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"1_fastqfile_home_dir.txt"):  
     if config["single_paired_end"] == 'paired':
         with open(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"1_fastqfile_home_dir.txt", 'w') as nfile:
@@ -37,6 +54,9 @@ if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folde
                     nfile.write(f+".fastq.gz\n")
 
 
+# samples.csv (tab-separated, despite the name): one row per sample to align, i.e. the prefixes of
+# 2_fastqfile_concat.txt if concatenate_fastq is "True", otherwise the names in 1_fastqfile_home_dir.txt.
+# Columns: sample, r1, r2 (paired-end) or sample, r (single-end). Only the sample column is used.
 if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples.csv"):  
     if config["single_paired_end"] == 'paired':
         with open(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples.csv", 'w') as nfile:
@@ -57,105 +77,96 @@ if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folde
                 for f in pd.read_csv("2_fastqfile_concat.txt", header=None)[0].tolist():
                     nfile.write("%s\t%s.fastq.gz\n"%(f, f))
 
+# 3_merge_bams.txt is copied unchanged.
 if config['merge_bams']=='True':
     if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"3_merge_bams.txt"):
         shutil.copy("3_merge_bams.txt", config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep)
 
+# origin_fastq: the original fastq names without .fastq.gz (e.g. Sample1_L001_R1).
+# trimmed_fastq: the fastq names that are trimmed and aligned (the concatenated ones, if any).
 origin_fastq_raw = pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"1_fastqfile_home_dir.txt", header=None)[0]
 origin_fastq     = [of.split(".fastq.gz")[0] for of in list(origin_fastq_raw)]
 
 if config["concatenate_fastq"] == "True":
     origin_fastq_raw_concat = pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"2_fastqfile_concat.txt", header=None)[0]
     origin_fastq_concat = [of.split(".fastq.gz")[0] for of in list(origin_fastq_raw_concat)]
+    trimmed_fastq = origin_fastq_concat
+else:
+    trimmed_fastq = origin_fastq
 
+# samples_r: the samples to align (index = sample name). merge_sample: the names of the final BAMs, i.e.
+# the prefixes of 3_merge_bams.txt if merge_bams is "True", otherwise one per sample.
 samples_r = pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples.csv", index_col="sample", sep="\t")
 if config['merge_bams']=='True':
     try:
         merge_sample = pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"3_merge_bams.txt", header=None)[0].tolist()
-    except:
-        print("You must provide '3_merge_bams.txt' file")
-        sys.exit()
+    except (FileNotFoundError, pd.errors.EmptyDataError):
+        sys.exit("You must provide '3_merge_bams.txt' file")
 else:
     merge_sample = list(samples_r.index)
 
+# Genome name (e.g. hg38), used in the output file names and in the track hub.
 genomeV = config['genome_built_version']
 
+# Intermediate files (fastq links, concatenated/trimmed fastq, STAR/sorted/merged BAMs) are wrapped in
+# intermediate(): Snakemake deletes each one as soon as every rule that needs it has finished.
+# keep_intermediate_files: "True" in the config (or running snakemake with --notemp) keeps them.
+def intermediate(path):
+    return path if config.get("keep_intermediate_files", "False") == "True" else temp(path)
+
+# Fastq file(s) of one sample in a results folder: {"r1", "r2"} for paired-end, {"r"} for single-end.
+def fastq_files(folder, name):
+    base = os.path.join(config["analysis_name"]+os.sep+folder, name)
+    if config["single_paired_end"] == "paired":
+        return {"r1": base+"_R1.fastq.gz", "r2": base+"_R2.fastq.gz"}
+    return {"r": base+".fastq.gz"}
+
+# Fastq files STAR reads: concatenated lanes (if concatenate_fastq) or the original files,
+# trimmed first if cutadapters_bool is "True".
+read_folder = config["reads_concat"] if config["concatenate_fastq"] == "True" else config["reads"]
+aligner_folder = config["trimming"] if config["cutadapters_bool"] == "True" else read_folder
+
+# Restrict wildcards to the real sample names. Without this, a pattern like "{sample}_R1.fastq.gz"
+# could also match other files and Snakemake would find two rules for one file.
+wildcard_constraints:
+    sample="|".join(re.escape(s) for s in samples_r.index),
+    sample_or="|".join(re.escape(s) for s in sorted(set(origin_fastq) | set(trimmed_fastq))),
+    sample_merged="|".join(re.escape(s) for s in merge_sample),
+
+# Everything the pipeline produces and keeps.
+final_targets = [
+    # bigWig and featureCounts tables of each final BAM
+    expand(os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample_merged}_%s.bw"%genomeV), sample_merged=merge_sample),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["feature_counts"], "{sample_merged}_%s{ext}"%genomeV), sample_merged=merge_sample,
+           ext=[".featureCounts", ".featureCounts.summary", ".featureCounts.jcounts"]),
+    # QC: FastQC of the original reads, samtools stats/MultiQC after STAR, merging and deduplication
+    expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample_or}.html"), sample_or=list(origin_fastq)),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["star_qc"], "{sample}_%s_multiqc.html"%genomeV), sample=list(samples_r.index)),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample_merged}_%s_multiqc.html"%genomeV), sample_merged=merge_sample),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["merge_qc"], "{sample_merged}_%s_multiqc.html"%genomeV), sample_merged=merge_sample),
+    # UCSC trackDb
+    os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
+]
+if config['cutadapters_bool'] == "True":
+    # FastQC of the trimmed reads
+    final_targets.append(expand(os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample_or}_fastqc.txt"), sample_or=list(trimmed_fastq)))
+
+# Public folder for the bigWigs (only if public_output_dir is set in the config).
+public_folder = os.path.join(config["public_output_dir"], config["tag_public_output_dir"]) if config["public_output_dir"] else ""
+if public_folder:
+    if not config["hub_email"]:
+        sys.exit("hub_email must be set in the config when public_output_dir is set (UCSC requires a contact email in hub.txt)")
+    final_targets.append(expand(os.path.join(public_folder, "{sample_merged}_%s.bw"%genomeV), sample_merged=merge_sample))
+    # UCSC track hub in the public folder, and its URL
+    final_targets.append(os.path.join(public_folder, "hub.txt"))
+    final_targets.append(os.path.join(config["analysis_name"]+os.sep+config["track"], "hub_url.txt"))
+
+# 01: processing steps, 02: QC, 03: UCSC tracks.
 include: "rules/01_upstream.smk"
 include: "rules/02_qc.smk"
 include: "rules/03_trackDb.smk"
-include: "rules/04_folders.smk"
 
-
-if config['cutadapters_bool'] == "False":
-
-    rule all:
-        input:
-            expand(os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_%s.bw"%genomeV), sample=list(merge_sample)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["feature_counts"], "{sample_merged}_%s{ext}"%genomeV), sample_or=list(origin_fastq),
-                                                                                                                             sample=list(samples_r.index),
-                                                                                                                             sample_merged=merge_sample, 
-                                                                                                                             ext=[".featureCounts", ".featureCounts.summary", ".featureCounts.jcounts"]),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample_or}.html"), sample_or=list(origin_fastq)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["star_qc"], "{sample}_%s_multiqc.html"%genomeV), sample=list(samples_r.index)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_%s_multiqc.html"%genomeV), sample=list(samples_r.index)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["merge_qc"], "{sample_merged}_%s_multiqc.html"%genomeV), sample_merged=merge_sample),
-            os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
-            os.path.join(config["analysis_name"]+os.sep+config["cleaning"], "moving.txt")
-
-else:
-    
-    rule all:
-        input:
-            expand(os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}_%s.bw"%genomeV), sample_or=list(origin_fastq),
-                                                                                                       sample=list(samples_r.index),
-                                                                                                       sample_merged=merge_sample),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["feature_counts"], "{sample_merged}_%s{ext}"%genomeV), sample_or=list(origin_fastq),
-                                                                                                                             sample=list(samples_r.index),
-                                                                                                                             sample_merged=merge_sample, 
-                                                                                                                             ext=[".featureCounts", ".featureCounts.summary", ".featureCounts.jcounts"]),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample_or}.html"), sample_or=list(origin_fastq)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample_or}_fastqc.txt"), sample=list(samples_r.index), sample_or=list(origin_fastq)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["star_qc"], "{sample}_%s_multiqc.html"%genomeV), sample=list(samples_r.index)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_%s_multiqc.html"%genomeV), sample=list(samples_r.index)),
-            expand(os.path.join(config["analysis_name"]+os.sep+config["merge_qc"], "{sample_merged}_%s_multiqc.html"%genomeV), sample_merged=merge_sample),
-            os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
-            os.path.join(config["analysis_name"]+os.sep+config["cleaning"], "moving.txt")
-
-
-
-# rule all:
-#     input:
-#         ################################ start 01_upstream.smk ################################
-#         ### 01 move fastq files from original directory to reads directory
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample}.fastq.gz"), sample=list(origin_fastq)),
-#         ### 02 remove adapters
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["cutadapters_qc"], "{sample}_qc.txt"), sample=list(samples_r.index)),
-#         ### 03 mapping using star
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["star"], "{sample}Aligned.out.bam"), sample=list(samples_r.index)),
-#         ### 04 sorting bam files
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["sorted"], "{sample}_sorted.bam"), sample=list(samples_r.index)),
-#         ### 05 merge bams
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["merge"], "{sample}_sorted_dedup.bam"), sample=list(merge_sample)),
-#         ### 06 removing duplicates
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"), sample=list(merge_sample)),
-#         ### 07 indexing bam files
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["indices"], "{sample}_sorted_dedup.bam"), sample=list(merge_sample)),           
-#         ### 08 bam coverage files
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{sample}.bw"), sample=list(merge_sample)),
-#         ### 09 feature counts files
-#         # expand(os.path.join(config["analysis_name"]+os.sep+config["feature_counts"], "{sample}{ext}"), sample=list(merge_sample), ext=[".featureCounts", ".featureCounts.summary", ".featureCounts.jcounts"]),
-#         ################################  end 01_upstream.smk  ################################
-
-#         ################################### start 02_qc.smk ###################################
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample}.html"), sample=list(origin_fastq)),
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["star_qc"], "{sample}_multiqc.html"), sample=list(samples_r.index)),
-#         expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_sorted_dedup_multiqc.html"), sample=list(merge_sample)),
-#         ###################################  end 02_qc.smk  ###################################
-        
-#         ################################ start 03_trackDb.smk #################################
-#         os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
-#         ################################  end 03_trackDb.smk  #################################
-        
-#         ################################ start 04_folders.smk #################################
-#         os.path.join(config["analysis_name"]+os.sep+config["cleaning"], "moving.txt"),
-#         ################################  end 04_folders.smk  #################################
+# Default target: every file in final_targets.
+rule all:
+    input:
+        final_targets,

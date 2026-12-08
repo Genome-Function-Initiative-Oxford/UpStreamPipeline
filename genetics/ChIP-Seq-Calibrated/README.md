@@ -30,48 +30,31 @@ Follow the instructions on [UpStreamPipeline](https://github.com/Genome-Function
 
 #### 2. Catenated genome :dna: + :dna:
 
-In order to align to the genome + spike-in genome simultaneously, create a catenated genome as follows.
+In order to align to the genome + spike-in genome simultaneously, the reads are aligned to a catenated genome, in which the chromosomes of each genome are renamed to include the genome (e.g., ```mm39_chr1``` and ```dm6_chr1```).
+Build it (bowtie2 index) with the [Build-Calibration-Genome](./Build-Calibration-Genome) pipeline in this folder.
 
-i. Take the two genomes of interest and rename chromosomes so that thet include species: 
- 
+
+#### 3. fastqfile_home_dir.txt
+
+Edit ```fastqfile_home_dir.txt``` in this folder. It must be tab-separated, without headers, with one ChIP sample per line:   
+COLUMN_1: ChIP sample _fastq name without suffix (i.e., without *_R1.fastq.gz*/*_R2.fastq.gz* for paired-end, or *.fastq.gz* for single-end)_   
+
+If input samples are provided (*input_provided: "True"* in ```config/analysis.yaml```), also include a second column:   
+COLUMN_2: input sample _the input control fastq name that corresponds to the ChIP sample, without suffix_
+
+All fastq files must be stored in the folder defined in the *fastq_home_dir* key in ```config/analysis.yaml```.
+
+For example, if you have 2 paired-end ChIP samples with corresponding inputs:  
 ```
-# TARGET GENOME
-sed 's/>chr/>mm39_chr/g' /databank/igenomes/Mus_musculus/UCSC/mm39/Sequence/Bowtie2Index/genome.fa > ./mm39_genome.fa
-
-# SPIKE-IN GENOME
-sed 's/>chr/>dm6_chr/g' /databank/igenomes/Drosophila_melanogaster/UCSC/dm6/Sequence/Bowtie2Index/genome.fa > ./dm6_genome.fa
+Sample 1: H3K4me3_ChIP_HeLa_sample1_R1.fastq.gz, H3K4me3_ChIP_HeLa_sample1_R2.fastq.gz, H3K4me3_input_HeLa_sample1_R1.fastq.gz, H3K4me3_input_HeLa_sample1_R2.fastq.gz
+Sample 2: H3K4me3_ChIP_HeLa_sample2_R1.fastq.gz, H3K4me3_ChIP_HeLa_sample2_R2.fastq.gz, H3K4me3_input_HeLa_sample2_R1.fastq.gz, H3K4me3_input_HeLa_sample2_R2.fastq.gz
 ```
-
-ii. Catenate these two genomes:
-
+```fastqfile_home_dir.txt``` should be as follows (this will be the same for both single- and paired-end reads):
 ```
-cat ./mm39_genome.fa ./dm6_genome.fa > catenated_mm39_dm6.fa &
+H3K4me3_ChIP_HeLa_sample1	H3K4me3_input_HeLa_sample1
+H3K4me3_ChIP_HeLa_sample2	H3K4me3_input_HeLa_sample2
 ```
-
-ii. Then need to build bowtie2 index [See detailed instructions on Homer webpage](http://homer.ucsd.edu/homer/basicTutorial/mapping.html)
-
-```bowtie2-build /path/catenated_mm39_dm6.fa mm39.dm6```
-
-
-#### 3. paths_to_fastqs.txt 
-
-Needs to tab separated and without headers:   
-COLUMN_1: sampleName _This is the name you want to call this sample_   
-COLUMN_2: ChIP_sample _This is the ChIP sample without suffix (i.e., *R1.fastq.gz)_   
-
-If providing input samples, also include a third column:   
-COLUMN_3: input_sample _This is the input control sample that corresponds to the ChIP sample without suffix (i.e., *R1.fastq.gz)_
-
-For example, if you have 2 samples with corresponding inputs:  
-```
-Sample 1: H3K4me3_ChIP_HeLa_sample1.R1.fastq.gz, H3K4me3_ChIP_HeLa_sample1.R2.fastq.gz, H3K4me3_input_HeLa_sample1.R1.fastq.gz, H3K4me3_input_HeLa_sample1.R2.fastq.gz
-Sample 2: H3K4me3_ChIP_HeLa_sample2.R1.fastq.gz H3K4me3_ChIP_HeLa_sample2.R2.fastq.gz, H3K4me3_input_HeLa_sample2.R1.fastq.gz, H3K4me3_input_HeLa_sample2.R2.fastq.gz
-```
-paths_to_fastqs.txt should be as follows (this will be the same for both single- and paired-end reads)
-```
-H3K4me3_HeLa_sample1    H3K4me3_ChIP_HeLa_sample1    H3K4me3_input_HeLa_sample1
-H3K4me3_HeLa_sample2    H3K4me3_ChIP_HeLa_sample2    H3K4me3_input_HeLa_sample2
-```
+Each input is downsampled with the factor of its ChIP sample. The same input can be used for several ChIP samples: it is then downsampled once per ChIP sample, as ```<input>_for_<ChIP sample>```.
 
 #### 4. Modify the config.yaml file
 
@@ -85,7 +68,11 @@ A few key points:
 ***
 
 ### Additional info:
-This pipeline will run all the analyses in the ChIP-Seq snakemake folder, within the config.yaml you can specify where to move all the final analysis files to within your directory and if you would like to delete any intermediate files.
+This pipeline will run all the analyses in the ChIP-Seq snakemake folder. Intermediate files (fastq copies, trimmed fastq and the BAMs before downsampling) are deleted automatically as soon as they are no longer needed; set ```keep_intermediate_files: "True"``` in ```config/analysis.yaml``` to keep them. If ```public_output_dir``` is set, the target-genome bigWigs and peaks are also copied to that public folder, together with a UCSC track hub (```hub.txt```, set ```hub_email```): paste the URL in ```results/12_track/hub_url.txt``` (```<bigDataUrl>/hub.txt```) in UCSC (My Data > Track Hubs > Connected Hubs). ```results/12_track/trackDb.txt``` lists, for each ChIP sample, its bigWig, its peaks (bigBed) and the bigWig of its input, with the same colour (target genome only).
+
+bigWigs are built from the downsampled BAMs without normalisation (```normalisation: "None"```, default): the spike-in downsampling is the calibration. ```normalisation: "RPKM"``` rescales each sample by its own read count, which removes the calibration; it is only needed by LanceOtron.
+
+Peaks are called on the downsampled target-genome BAM of each ChIP sample with MACS3 (default), using the matching input as control when ```input_provided: "True"```, or with LanceOtron (```peak_caller: "lanceotron"```, needs ```normalisation: "RPKM"```).
 
 #### Output folders:
 When running the pipeline, results, QCs, and logs folders will be automatically generated with all related outputs inside the output folder specified in the config.yaml file.

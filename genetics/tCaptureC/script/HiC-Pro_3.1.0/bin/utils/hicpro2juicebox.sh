@@ -145,11 +145,12 @@ echo -e "Running Juicebox ..."
 OUTPUTFILE=${OUT}/$(basename $VALIDPAIRS).hic
 
 ## This is the command to generate the hic file that can be visualized with Juicebox with restriction fragment information
+## Java memory: JUICER_MEMORY (e.g., 32g) if set, otherwise 32g (UpStreamPipeline change)
 
 if [[ ! -z $RESFRAG ]]; then
-    java -Xmx32g -jar ${JUICERJAR} pre -f ${TEMP}/$$_resfrag.juicebox ${TEMP}/$$_allValidPairs.pre_juicebox_sorted ${OUTPUTFILE} ${GSIZE}
+    java -Xmx${JUICER_MEMORY:-32g} -jar ${JUICERJAR} pre -f ${TEMP}/$$_resfrag.juicebox ${TEMP}/$$_allValidPairs.pre_juicebox_sorted ${OUTPUTFILE} ${GSIZE}
 else
-    java -Xmx32g -jar ${JUICERJAR} pre ${TEMP}/$$_allValidPairs.pre_juicebox_sorted ${OUTPUTFILE} ${GSIZE}
+    java -Xmx${JUICER_MEMORY:-32g} -jar ${JUICERJAR} pre ${TEMP}/$$_allValidPairs.pre_juicebox_sorted ${OUTPUTFILE} ${GSIZE}
 fi
 
 ## Clean

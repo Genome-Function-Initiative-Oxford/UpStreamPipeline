@@ -1,4 +1,4 @@
-#!/usr/bin/env
+#!/usr/bin/env python
 '''---------------------------------------------------------------------------------------
 HiCPlotter: plotting Hi-C data with additional datasets
 
@@ -128,7 +128,7 @@ def read_sparseHiCdata(filename,chromosome,bedFile,startBin,endBin,wholeGenome,s
     
     length = end-start+1
     
-    mtx = sps.dok_matrix((length, length), dtype=np.int)
+    mtx = sps.dok_matrix((length, length), dtype=int)
     
     try:
         matrixFile = open(filename,'r') 

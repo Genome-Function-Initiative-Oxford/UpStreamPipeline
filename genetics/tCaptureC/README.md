@@ -8,7 +8,7 @@ This pipeline is built to analyse data Tiled-C data from raw fastqs to producing
 For more information on Tiled-C, see original publication by [Oudelaar et al.](https://www.nature.com/articles/s41467-020-16598-7)   
 
 There are three steps to this pipeline:   
-**1.** Processing of of paired end fastq data using [HiC-Pro](https://github.com/nservant/HiC-Pro).   
+**1.** Processing of paired end fastq data using [HiC-Pro](https://github.com/nservant/HiC-Pro).   
 **2.**  Heatmap generation using a modified version of [HiCPlotter](https://github.com/akdemirlab/HiCPlotter).   
 **3.**  Virtual Capture-C plotting.       
 
@@ -33,10 +33,17 @@ Experiment1_KO-vs_WT
 
 ### :gear: Configuration:
 - The ```config/analysis.yaml``` indicates the *key*-*value* configuration with the respective documentation (open and follow carefully).
+- The genome fasta, chromosome sizes and bowtie2 index can be built with [Reference_Genomes](../../Reference_Genomes) (```indexes: ["bowtie2"]```).
+- HiC-Pro finds R, bowtie2, samtools and python in the active environment (its ```config-system.txt``` is written at every run), so activate the upstream environment before running.
 
 
 ### :inbox_tray: Output folders:
-- When running the pipeline, ```results```, ```QCs```, and ```logs``` folders will be automatically generated with all related outputs inside the folder (*analysis_name*) specified in the configuration file.
+All outputs are written inside ```<analysis_name>/```:
+- ```hic_pro/```: HiC-Pro results (```hic_results/data``` valid pairs, ```hic_results/matrix``` raw and ICE-normalised contact maps, ```bowtie_results/bwt2``` paired BAMs, HiC-Pro ```logs```). The intermediate alignments are deleted unless ```keep_intermediate_files: "True"```.
+- ```plots/```: ```<sample>_heatmap.png``` with ```<sample>_heatmap_params.txt``` (thresholds, also useful for the colour range in UCSC), and the virtual Capture-C plot ```virtual_capture_<viewpoint>_<resolution>bp.png```.
+- ```juicer/```: ```<sample>.hic``` files for Juicebox and UCSC.
+- ```track/trackDb.txt```: one UCSC Hi-C track per sample. If ```public_output_dir``` is set, the ```.hic``` files are also copied to that public folder, together with a UCSC track hub (```hub.txt```, set ```hub_email```): paste the URL in ```track/hub_url.txt``` (```<bigDataUrl>/hub.txt```) in UCSC (My Data > Track Hubs > Connected Hubs).
+- ```logs/```: one log per step.
 
 ***
 
@@ -54,7 +61,6 @@ Experiment1_KO-vs_WT
 If executing the job on a cluster system:
 - Modify parameters of ```submit.sh```
 - Submit job ```sbatch submit.sh```
-- Note: for internal WIMM users see [SLURM-BASICS](https://datashare.molbiol.ox.ac.uk/public/man/man7/slurm-basics.7.html) for more info on how to the modify jobscript.
 
 #### :warning: Warning:
 To avoid conflicts, run or submit the job through the terminal system, and not inside a jupyter-lab terminal.

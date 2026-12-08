@@ -1,7 +1,7 @@
 $schema: "http://json-schema.org/draft-04/schema#"
 
 _yamldoc_title: Parameter Reference
-_yamldoc_description: All of the parameters available for tuning avocato may be found on this page. It is automatically generated from the general configuration template.
+_yamldoc_description: All of the parameters available for tuning this pipeline may be found on this page. It is automatically generated from the general configuration template.
 
 type: object
 
@@ -24,6 +24,13 @@ properties:
     type: string
     enum: ["True", "False"]
 
+  trimming_tool:
+    type: string
+    enum: [fastp, trimmomatic]
+
+  fastp_extra:
+    type: string
+
   star_dir: 
     type: string
 
@@ -41,24 +48,13 @@ properties:
   bigDataUrl: 
     type: string
 
-  move_output_files: 
-    type: string
-    enum: ["True", "False"]
-
-  output_dir: 
-    type: string
-
-  tag_output_dir: 
-    type: string
-
-  move_bw_public_folder: 
-    type: string
-    enum: ["True", "False"]
-
   public_output_dir: 
     type: string
 
   tag_public_output_dir: 
+    type: string
+
+  hub_email: 
     type: string
 
   trimming_SE_extra: 
@@ -76,53 +72,21 @@ properties:
   samtools_index_extra: 
     type: string
 
-  bam_coverage_params1: 
+  normalisation: 
+    type: string
+    enum: ["RPKM", "ZEN"]
+
+  zen_blacklist: 
     type: string
 
-  bam_coverage_params2: 
+  bam_coverage_bin_size: 
+    type: integer
+    minimum: 1
+
+  bam_coverage_extra: 
     type: string
 
-  delete_intermediate_files: 
-    type: string
-    enum: ["True", "False"]
-
-  single_paired_folder_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  reads_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  trimming_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  star_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  sorted_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  duplicates_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  merge_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  bam_coverage_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  feature_counts_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  track_rm: 
+  keep_intermediate_files: 
     type: string
     enum: ["True", "False"]
 
@@ -156,9 +120,6 @@ properties:
   sorted: 
     type: string
 
-  duplicates: 
-    type: string
-
   duplicates_qc: 
     type: string
 
@@ -177,6 +138,4 @@ properties:
   track: 
     type: string
 
-  cleaning: 
-    type: string
     

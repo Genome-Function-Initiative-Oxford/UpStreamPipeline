@@ -1,10 +1,49 @@
 ###################################################################################################################
 ##################################### CONFIGURATION FILE FOR TILED-C ANALYSIS #####################################
 ###################################################################################################################
+#
+# tCaptureC analyses Tiled Capture-C (Tiled-C) data: it aligns the read pairs with HiC-Pro, keeps the interactions
+# within the captured region and builds contact maps (raw and ICE-normalised), a heatmap of a region of interest
+# for each sample, a virtual Capture-C plot of one viewpoint per condition, a Juicebox (.hic) file per sample and
+# UCSC tracks.
+#
+# HOW TO RUN (no coding needed; run every command in a terminal, from the tCaptureC folder):
+#
+#   1. Only once: create the conda environment of this repository (see the main README):
+#          mamba env create --file=../../envs/upstream.yml
+#      and build the genome files (fasta, chromosome sizes, bowtie2 index) with Reference_Genomes (in this
+#      repository).
+#
+#   2. Put the paired-end fastq files of each sample in its own sub-folder of one folder, named as the sample:
+#          <fastq folder>/WT_mES_rep1/WT_mES_rep1_R1.fastq.gz
+#          <fastq folder>/WT_mES_rep1/WT_mES_rep1_R2.fastq.gz
+#          <fastq folder>/KO_mES_rep1/KO_mES_rep1_R1.fastq.gz ...
+#      Every sub-folder is a sample (there is no sample list to write). Sample names should contain their
+#      condition (see "condition" below).
+#
+#   3. Edit this file: replace every value written as <...> and check the others. Rules:
+#        - keep the double quotes around text values, e.g. "mm39";
+#        - yes/no options are written "True" or "False", with the quotes and the capital letter;
+#        - write full paths (starting with /) and no "/" at the end of a folder;
+#        - do not change the names on the left of ":".
+#
+#   4. Check without running anything (dry run): it lists the steps that would run, or says what is wrong:
+#          conda activate upstream
+#          snakemake --configfile=config/analysis.yaml all --cores 8 -n
+#
+#   5. Run: edit submit.sh (fill in the <...> fields: partition, email, conda path) and submit it to the cluster:
+#          sbatch submit.sh
+#
+#   6. The results are in the folder named as analysis_name (below): hic_pro/ (HiC-Pro outputs: valid pairs,
+#      contact maps and their statistics), plots/ (heatmaps and the virtual Capture-C plot, .png), juicer/ (.hic
+#      files, to open in Juicebox), track/ (UCSC tracks) and logs/ (one log per step: look here if a step fails).
+#      If the run stops (e.g., time limit), submit it again: it continues from where it stopped.
+#
+###################################################################################################################
 
 
 #------------------------------------------------------------------------------------------------------------------
-# HIC-PRO: step1 and step2 are modified from the HiC-Pro pipeline.
+# HIC-PRO: alignment, valid pairs, contact maps and ICE normalisation with HiC-Pro 3.1.0 (in script/HiC-Pro_3.1.0).
 # For full details and documentation on the original pipeline see https://github.com/nservant/HiC-Pro
 #------------------------------------------------------------------------------------------------------------------
 
@@ -12,63 +51,67 @@
 # ANALYSIS SET-UP
 #############################
 
-# Path to conda environment.
-conda_env_path: "/<path>/mambaforge/envs/upstream"
-
-# User email address to which run notifications will be delivered.
-email: "<email>"
-
-# Specify the name of the analysis (you should also save this config with the same name).
+# analysis_name: name of the folder (created inside tCaptureC) where all the results are written. Use a new name
+# for each analysis, without spaces, e.g. "TiledC_alpha_globin_2026".
 analysis_name: "analysis"
 
-# The name that will be asigned to the HiC-Pro output directory.
-hic_pro_output_tag: "<tag-analysis-name>"
+# keep_intermediate_files: keep the intermediate alignment files of HiC-Pro (bowtie_results/bwt2_global,
+# bwt2_local and the *.bwt2merged.bam of each read): "True" or "False" (default, saves a lot of space). The paired
+# BAMs (*.bwt2pairs.bam), valid pairs and contact maps are always kept.
+keep_intermediate_files: "False"
 
 #############################
 # GENOME SPECIFIC PARAMETERS
 #############################
+# The genome files can be built with Reference_Genomes (in this repository), which writes in <analysis>/results/:
+# <genome>.fa, <genome>.chrom.sizes and the bowtie2 index bowtie2/<genome>.
 
-# Genome build you wish to align the reads to.
+# genome_build: UCSC name of the genome (e.g., "mm39", "hg38").
 genome_build: "mm39"
 
-# Path to directory containing whole genome fasta sequence for specified genome build.
-genome_path: "/<path>/genome.fasta"
+# genome_fasta: full path of the whole-genome fasta file (not compressed), e.g., "/<path>/results/mm39.fa".
+genome_fasta: "/<path>/results/mm39.fa"
 
-# Path to bowtie index.  Note: these must be named ny genome e.g. mm39.1.bt2, mm39.2.bt2 etc.
-bowtie_index_path: "/<path>/Bowtie2/"
+# bowtie2_index: bowtie2 index: full path of its folder followed by the index name, e.g.,
+# "/<path>/results/bowtie2/mm39".
+bowtie2_index: "/<path>/results/bowtie2/mm39"
 
-# Path to chromosome size files.
-genome_size_txt: "/<path>/mm39_chr_sizes.txt"
+# chrom_sizes: full path of the chromosome sizes file, e.g., "/<path>/results/mm39.chrom.sizes".
+chrom_sizes: "/<path>/results/mm39.chrom.sizes"
 
 #############################
 # CUSTOM EXPERIMENTAL DESIGN
 #############################
 
-# The restriction enzyme in which to in silico digest the genome in step 1.
+# restriction_enzyme: the restriction enzyme used in the experiment, to cut the genome in silico: "dpnii", "mboi",
+# "bglii" or "hindiii"; for another enzyme, write its site with the cutting position marked by "^" (e.g., "^GATC").
 restriction_enzyme: "dpnii"
 
-# Ligation site sequence used for reads trimming (this is specific to the restriction enzyme used).
+# ligation_site: the sequence found where two cut ends were joined (it depends on the enzyme); HiC-Pro cuts the
+# reads at this sequence before aligning them again. See LIGATION_SITE in the HiC-Pro documentation.
 ligation_site: "GATC"
 
-# Comma-separated list of bin sizes.
+# bin_size: resolutions of the contact maps, in bp, separated by commas (e.g., "2000,5000"). resolution_hp and
+# resolution_vc below must be among them.
 bin_size: "2000,5000"
 
 #############################
 # RAW DATA SOURCES
 #############################
 
-# Directory containing the raw fastq files. Within this directory R1/R2 for each sample should be contained
-# in their own sub-directories named with the sample name.
+# origin_fastq_folder: full path of the folder with one sub-folder per sample, named as the sample, each with
+# <sample>_R1.fastq.gz and <sample>_R2.fastq.gz (see step 2 above).
 origin_fastq_folder: "<path-to-fastq-files-directory>"
 
-# Path to capture target, must be in bed format. 
+# capture_target_bed: full path of a BED file with the captured (tiled) region(s): chr <TAB> start <TAB> end, e.g.
+# "chr11<TAB>30070741<TAB>33545114". Only the interactions within these regions are used for the contact maps.
 capture_target_bed: "/<path>/alpha_tile_mm39.bed"
 
 
 #------------------------------------------------------------------------------------------------------------------
 # HIC-PLOTTING: involved three steps
 # 1. Pre-processing trims the data to your region of interest to plot heatmaps.
-# 2. Heatmap generation using modified version of HiCPlotter (originally developed by Akdemir & Chin https://github.com/kcakdemir/HiCPlotter) 
+# 2. Heatmap generation using modified version of HiCPlotter (originally developed by Akdemir & Chin https://github.com/kcakdemir/HiCPlotter)
 # 3. Virtual Capture-C plotting using ice normalised HiC-Pro output matrices.
 #------------------------------------------------------------------------------------------------------------------
 
@@ -76,13 +119,15 @@ capture_target_bed: "/<path>/alpha_tile_mm39.bed"
 # HEATMAPS
 #############################
 
-# Define region of interest (ROI) for plotting (chr:start-end)
+# region: region of interest plotted in the heatmap of each sample, as chr:start-end (usually the captured region)
 region: "<chr:start-end>" #e.g., chr11:30070741-33545114
 
-# Heatmap resolution (must be one of bin_sizes specified for HiC-Pro)
+# resolution_hp: heatmap resolution in bp (must be one of bin_size)
 resolution_hp: 5000
 
-# Bounds for data plotting
+# lowerPercentile / upperPercentile: only the contacts between these percentiles of the region are plotted (the
+# weakest and strongest are left out, so that a few extreme values do not hide the rest); the thresholds are
+# written in plots/<sample>_heatmap_params.txt
 lowerPercentile: 2
 upperPercentile: 98
 
@@ -90,15 +135,47 @@ upperPercentile: 98
 # VIRTUAL CAPTURE-C
 #############################
 
-# Define viewpoint coordinates
+# view_point: the viewpoint (e.g., a promoter) whose contacts are plotted, as chr:start-end
 view_point: "<chr:start-end>" #e.g., chr11:32200546-32201851
 
-# Resolution (must be one of bin_sizes specified for HiC-Pro)
+# resolution_vc: resolution of the virtual Capture-C plot in bp (must be one of bin_size)
 resolution_vc: 2000
 
-# The number of bins to include in plot
-plotWindow: 100 
+# plotWindow: number of bins plotted, half on each side of the viewpoint (e.g., 100 bins x 2000 bp = 200 kb,
+# 100 kb per side)
+plotWindow: 100
 
-# This is used to group data for plotting. Condition must be contained in sample name.
-# e.g. fastq folder = "KO_mES_rep1", "KO_mES_rep2", "WT_mES_rep1".  Condition = "KO,WT"
-condition: "ES,WT" 
+# condition: names of the conditions, separated by commas: each sample is grouped under the first condition found
+# in its name, and the plot shows the mean of each condition. e.g. sample folders "KO_mES_rep1", "KO_mES_rep2",
+# "WT_mES_rep1" -> condition: "KO,WT"
+condition: "ES,WT"
+
+
+#############################
+# JUICEBOX
+#############################
+
+# juicer_memory_gb: Java memory (GB) used by juicer_tools to build each .hic file. Each sample needs this memory
+# plus about 4 GB: keep it below the memory of the job (e.g., 32 with --mem=64G in submit.sh).
+juicer_memory_gb: 32
+
+
+#------------------------------------------------------------------------------------------------------------------
+# UCSC: one Hi-C track (.hic) per sample in <analysis_name>/track/trackDb.txt
+#------------------------------------------------------------------------------------------------------------------
+
+# bigDataUrl: web address (URL) of the public folder (public_output_dir/tag_public_output_dir), used in trackDb.txt:
+# each track points to <bigDataUrl>/<sample>.hic (e.g., "https://<web-server>/<public-folder>/<tag>").
+# Without a public folder, leave the example value.
+bigDataUrl: "https://<path>"
+
+# public_output_dir: public directory where the .hic files are copied, together with a UCSC track hub (hub.txt), for
+# visualisation on UCSC: paste <bigDataUrl>/hub.txt in UCSC (My Data > Track Hubs > Connected Hubs).
+# Do not include final slash '/' at the end of the path. Leave it empty ("") if you do not have access to a public
+# folder: the files are then not copied anywhere.
+public_output_dir:     ""
+# tag_public_output_dir: name of the new directory created inside public_output_dir (also the name of the UCSC
+# hub), without spaces
+tag_public_output_dir: "<tag-output-directory>"
+# hub_email: contact email written in the UCSC hub (hub.txt), required by UCSC when public_output_dir is set
+hub_email:             ""

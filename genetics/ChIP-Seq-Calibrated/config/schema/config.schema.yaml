@@ -1,7 +1,7 @@
 $schema: "http://json-schema.org/draft-04/schema#"
 
 _yamldoc_title: Parameter Reference
-_yamldoc_description: All of the parameters available for tuning avocato may be found on this page. It is automatically generated from the general configuration template.
+_yamldoc_description: All of the parameters available for tuning this pipeline may be found on this page. It is automatically generated from the general configuration template.
 
 type: object
 
@@ -20,9 +20,15 @@ properties:
     type: string
     enum: ["True", "False"]
 
+  trimming_tool:
+    type: string
+    enum: [fastp, trimmomatic]
+
+  fastp_extra:
+    type: string
+
   bowtie2_dir: 
     type: string
-    enum: [bowtie2]
     
   genome: 
     type: string
@@ -30,7 +36,7 @@ properties:
 
   spikein: 
     type: string
-    enum: [hg19, hg38, mm9, mm10, mm39]
+    pattern: "^[A-Za-z0-9.-]+$"
 
   input_provided: 
     type: string
@@ -39,24 +45,13 @@ properties:
   bigDataUrl: 
     type: string
 
-  move_output_files: 
-    type: string
-    enum: ["True", "False"]
-
-  output_dir: 
-    type: string
-
-  tag_output_dir: 
-    type: string
-
-  move_bw_public_folder: 
-    type: string
-    enum: ["True", "False"]
-
   public_output_dir: 
     type: string
 
   tag_public_output_dir: 
+    type: string
+
+  hub_email: 
     type: string
 
   trimming_SE_extra: 
@@ -80,65 +75,25 @@ properties:
   samtools_index_extra: 
     type: string
 
-  bam_coverage_params1: 
+  normalisation: 
+    type: string
+    enum: ["None", "RPKM"]
+
+  peak_caller: 
+    type: string
+    enum: [macs3, lanceotron]
+
+  bam_coverage_bin_size: 
+    type: integer
+    minimum: 1
+
+  bam_coverage_extra: 
     type: string
 
-  bam_coverage_params2: 
+  macs3_extra: 
     type: string
 
-  delete_intermediate_files: 
-    type: string
-    enum: ["True", "False"]
-
-  single_paired_folder_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  reads_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  trimming_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  bowtie2_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  sorted_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  duplicates_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  splitgenome_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  readcounts_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  downsampling_factor_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  downsampling_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  bam_coverage_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  peaks_rm: 
-    type: string
-    enum: ["True", "False"]
-
-  track_rm: 
+  keep_intermediate_files: 
     type: string
     enum: ["True", "False"]
 
@@ -178,19 +133,10 @@ properties:
   readcounts : 
     type: string
 
-  readcounts_tmp: 
-    type: string
-
   downsampling_factor: 
     type: string
 
-  downsampling_factor_log: 
-    type: string
-
   downsampling: 
-    type: string
-
-  downsampling_log: 
     type: string
 
   bam_coverage: 
@@ -205,6 +151,4 @@ properties:
   track: 
     type: string
 
-  cleaning: 
-    type: string
     

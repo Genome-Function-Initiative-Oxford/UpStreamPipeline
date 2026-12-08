@@ -1,4 +1,5 @@
 #!/bin/bash
+# SLURM job that runs the ChIP-Seq-Calibrated pipeline: fill in the <...> fields, then submit from this folder with sbatch submit.sh.
 #SBATCH --partition=<partition-name>
 #SBATCH --job-name=<job-name>
 #SBATCH --ntasks=2
@@ -10,6 +11,7 @@
 
 source /path/to/baseenv/bin/activate upstream
 
-# select and edit the config file accordingly
+# Select and edit the config file. --unlock clears a lock left by an interrupted run;
+# --rerun-incomplete redoes the files of jobs that did not finish.
 snakemake --configfile=config/analysis.yaml all --cores 4 --unlock
 snakemake --configfile=config/analysis.yaml all --cores 4 --rerun-incomplete

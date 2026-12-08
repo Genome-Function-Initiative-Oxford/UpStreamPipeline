@@ -1,3 +1,8 @@
+# Rename the fastq files of a folder to the names the pipeline expects: <name>_001.fastq.gz,
+# <name>_001.fq.gz and <name>.fq.gz become <name>.fastq.gz (Illumina adds _001 to its file names).
+# The files are renamed in place; .fq.gz files are only looked at if there is no .fastq.gz file.
+# Usage: python modify_fastq_names.py <fastq folder>
+
 import os, glob, sys
 
 path = sys.argv[1]

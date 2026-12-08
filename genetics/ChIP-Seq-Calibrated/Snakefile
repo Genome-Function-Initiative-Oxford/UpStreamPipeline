@@ -1,21 +1,33 @@
+# ChIP-Seq-Calibrated: spike-in calibrated ChIP-seq.
+# Steps: fastq links -> optional trimming (fastp or trimmomatic) -> bowtie2 on the catenated target + spike-in
+# genome (Build-Calibration-Genome) -> sort -> mark duplicates -> split by genome -> read counts -> downsampling
+# factors from the spike-in reads -> downsampled BAMs -> bigWigs -> peaks (MACS3 or LanceOtron) -> UCSC trackDb.
+# Inputs: config/analysis.yaml and fastqfile_home_dir.txt (one ChIP sample per line, tab-separated from its input
+# if input_provided is "True"; names without _R1/_R2 and .fastq.gz).
+# Run from this folder: snakemake --configfile=config/analysis.yaml all --cores 4
+
 import os, sys, shutil, re
 import pandas as pd
+from snakemake.utils import validate
+from snakemake.utils import min_version
+
+min_version("7.0.0")
 
 configfile: "config/analysis.yaml"
 
 validate(config, schema="config/schema/config.schema.yaml")
     
 if config["single_paired_end"] not in ['single', 'paired']:
-    print("config['single_paired_end'] must be 'single' or 'paired'!")
-    sys.exit()
+    sys.exit("config['single_paired_end'] must be 'single' or 'paired'!")
 
 if config["input_provided"] not in ['True', 'False']:
-    print("config['input_provided'] must be 'True' or 'False'!")
-    sys.exit()
+    sys.exit("config['input_provided'] must be 'True' or 'False'!")
     
 if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]):
     os.makedirs(config["analysis_name"]+os.sep+config["single_paired_folder"])    
     
+# Fastq file names of every sample (ChIP and input) in <analysis_name>/results/00_fastq_home_dir/fastqfile_home_dir.txt.
+# Written only if the file does not exist: delete it after editing fastqfile_home_dir.txt.
 if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt"):
     if config["single_paired_end"] == 'paired':
         with open(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt", 'w') as nfile:
@@ -41,63 +53,110 @@ if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folde
                 for f in df[0].tolist():
                     nfile.write(f+".fastq.gz\n")
 
-if not os.path.exists(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples_pairing.csv"):
-    df = pd.read_csv("fastqfile_home_dir.txt", header=None, sep='\t')
-    if config["input_provided"] == "True":
-        with open(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples_pairing.csv", 'w') as nfile:
-            for i, j in zip(df[0].tolist(), df[1].tolist()):
-                nfile.write("%s\t%s\n"%(j, i))
-                nfile.write("%s\t%s\n"%(i, i))
-    else:
-        df[1] = df[0]
-        df.to_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"samples_pairing.csv", sep='\t', index=False, header=None)
-
+# Original fastq files (origin_fastq: names without .fastq.gz, with _R1/_R2 for paired-end).
 origin_fastq_raw = pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt", header=None)[0]
 origin_fastq     = [of.split(".fastq.gz")[0] for of in list(origin_fastq_raw)]
 
-samples_r=pd.read_csv(config["analysis_name"]+os.sep+config["single_paired_folder"]+os.sep+"fastqfile_home_dir.txt", header=None)[0]
-if config["single_paired_end"]=="paired":
-    samples_r = [re.sub("_R\d+.fastq.gz", "", sr) for sr in list(samples_r)]
+# Sample names (ChIP and input), without _R1/_R2 and .fastq.gz.
+samples_r = list(dict.fromkeys(re.sub(r"(_R[12])?\.fastq\.gz$", "", sr) for sr in origin_fastq_raw))
+
+genome  = config["genome"]
+spikein = config["spikein"]
+if genome == spikein or genome in spikein or spikein in genome:
+    # Reads are split by genome name (chromosomes named <genome>_chr1, <spikein>_chr1), so neither name can contain the other.
+    sys.exit("genome and spikein must be different and neither can contain the other (e.g., \"mm39\" and \"dm6\")")
+
+# ChIP samples (first column of fastqfile_home_dir.txt) and their input (second column), if input_provided.
+pairs = pd.read_csv("fastqfile_home_dir.txt", header=None, sep="\t")
+chip_samples = list(dict.fromkeys(pairs[0]))
+chip_input = {}
+if config["input_provided"] == "True":
+    if pairs.shape[1] < 2 or pairs[1].isna().any():
+        sys.exit("input_provided is \"True\": every line of fastqfile_home_dir.txt needs a ChIP sample and its input (tab-separated)")
+    chip_input = dict(zip(pairs[0], pairs[1]))
+
+# Downsampled tracks: name -> (sample whose BAM is downsampled, ChIP sample whose factor is used).
+# Each ChIP sample is a track. Each input is downsampled with the factor of its ChIP sample; an input shared by
+# several ChIP samples gets one copy per ChIP sample, named <input>_for_<ChIP sample>.
+tracks = {chip: (chip, chip) for chip in chip_samples}
+input_use = pd.Series(list(chip_input.values())).value_counts() if chip_input else pd.Series(dtype=int)
+input_track = {}
+for chip, inp in chip_input.items():
+    input_track[chip] = inp if input_use[inp] == 1 else "%s_for_%s" % (inp, chip)
+    tracks[input_track[chip]] = (inp, chip)
+
+# Intermediate files (fastq links, trimmed fastq, aligned/sorted/deduplicated/split BAMs) are wrapped in
+# intermediate(): Snakemake deletes each one as soon as every rule that needs it has finished.
+# keep_intermediate_files: "True" in the config (or running snakemake with --notemp) keeps them.
+def intermediate(path):
+    return path if config.get("keep_intermediate_files", "False") == "True" else temp(path)
+
+# Fastq file(s) of one sample in a results folder: {"r1", "r2"} for paired-end, {"r"} for single-end.
+def fastq_files(folder, name):
+    base = os.path.join(config["analysis_name"]+os.sep+folder, name)
+    if config["single_paired_end"] == "paired":
+        return {"r1": base+"_R1.fastq.gz", "r2": base+"_R2.fastq.gz"}
+    return {"r": base+".fastq.gz"}
+
+# Fastq files bowtie2 reads: the original files, trimmed first if cutadapters_bool is "True".
+aligner_folder = config["trimming"] if config["cutadapters_bool"] == "True" else config["reads"]
+
+# Restrict wildcards to the real sample names and genomes. Without this, a pattern like "{sample}_R1.fastq.gz"
+# could also match other files and Snakemake would find two rules for one file.
+wildcard_constraints:
+    sample="|".join(re.escape(s) for s in samples_r),
+    sample_or="|".join(re.escape(s) for s in origin_fastq),
+    g="|".join(re.escape(g) for g in [genome, spikein]),
+    track="|".join(re.escape(t) for t in tracks),
+
+# Final files of each track: downsampled BAM (+ .bai) and bigWig, for the target genome and the spike-in.
+downsampled_bam = os.path.join(config["analysis_name"]+os.sep+config["downsampling"], "{track}_sorted_dedup_downsampled_{g}.bam")
+bigwig = os.path.join(config["analysis_name"]+os.sep+config["bam_coverage"], "{track}_sorted_dedup_downsampled_{g}.bw")
+
+# Peaks of each ChIP sample (target genome): MACS3 narrowPeak (default) or LanceOtron bed.
+if config["peak_caller"] == "macs3":
+    peak_file = os.path.join(config["analysis_name"]+os.sep+config["peaks"], "{sample}_%s_peaks.narrowPeak"%genome)
+else:
+    peak_file = os.path.join(config["analysis_name"]+os.sep+config["peaks"], "{sample}_sorted_dedup_downsampled_%s_L-tron.bed"%genome)
+    # LanceOtron was trained on bigWigs with 1-bp bins, normalised by RPKM, from extended reads.
+    if config["normalisation"] != "RPKM":
+        sys.exit("You selected peak_caller: \"lanceotron\", which needs RPKM-normalised bigWigs: "
+                 "set normalisation: \"RPKM\" in the config (or use peak_caller: \"macs3\").")
+    if int(config["bam_coverage_bin_size"]) != 1:
+        sys.exit("You selected peak_caller: \"lanceotron\", which needs 1-bp bigWig bins: "
+                 "set bam_coverage_bin_size: 1 in the config (or use peak_caller: \"macs3\").")
+
+# Everything the pipeline produces and keeps.
+final_targets = [
+    # downsampled BAMs and their index, peaks of each ChIP sample (bigWigs are listed in trackDb)
+    expand(downsampled_bam+".bai", track=tracks, g=[genome, spikein]),
+    expand(peak_file, sample=chip_samples),
+    # QC: FastQC of the original reads, samtools stats/MultiQC after alignment and deduplication
+    expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample_or}.html"), sample_or=origin_fastq),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["bowtie2_qc"], "{sample}_multiqc.html"), sample=samples_r),
+    expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_sorted_dedup_multiqc.html"), sample=samples_r),
+    # UCSC trackDb
+    os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
+]
+
+# bigWigs of the spike-in (the target-genome bigWigs are listed in trackDb).
+final_targets.append(expand(bigwig, track=tracks, g=spikein))
+
+# Public folder for the target-genome bigWigs and the peaks (only if public_output_dir is set in the config).
+public_folder = os.path.join(config["public_output_dir"], config["tag_public_output_dir"]) if config["public_output_dir"] else ""
+if public_folder:
+    if not config["hub_email"]:
+        sys.exit("hub_email must be set in the config when public_output_dir is set (UCSC requires a contact email in hub.txt)")
+    final_targets.append(expand(os.path.join(public_folder, os.path.basename(bigwig)), track=tracks, g=genome))
+    final_targets.append(expand(os.path.join(public_folder, "{sample}_%s_peaks.bb" % genome), sample=chip_samples))
+    # UCSC track hub in the public folder, and its URL
+    final_targets.append(os.path.join(public_folder, "hub.txt"))
+    final_targets.append(os.path.join(config["analysis_name"]+os.sep+config["track"], "hub_url.txt"))
 
 include: "rules/01_upstream.smk"
 include: "rules/02_qc.smk"
 include: "rules/03_trackDb.smk"
-include: "rules/04_folders.smk"
 
 rule all:
     input:
-        ################################ start 01_upstream.smk ################################
-        ### 01 move fastq files from original directory to reads directory
-        expand(os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample_or}.fastq.gz"), sample_or=list(origin_fastq)),
-        ### 02 remove adapters
-        expand(os.path.join(config["analysis_name"]+os.sep+config["trimming_qc"], "{sample}_qc.txt"), sample=list(samples_r)),
-        ### 03 mapping using bowtie2
-        expand(os.path.join(config["analysis_name"]+os.sep+config["bowtie2"], "{sample}.bam"), sample=list(samples_r)),
-        ### 04 sorting bam files
-        expand(os.path.join(config["analysis_name"]+os.sep+config["sorted"], "{sample}_sorted.bam"), sample=list(samples_r)),
-        ### 05 removing duplicates
-        expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"), sample=list(samples_r)), 
-        ### 06 split genome
-        expand(os.path.join(config["analysis_name"]+os.sep+config["splitgenome"], "{sample}_sorted_dedup.bam"), sample=list(samples_r)),
-        ### 07 read counts
-        expand(os.path.join(config["analysis_name"]+os.sep+config["readcounts"], "{sample}_readCounts.txt"), sample=list(samples_r)),
-        ### 08 downsampling factor calculations
-        os.path.join(config["analysis_name"]+os.sep+config["downsampling_factor_log"], "downsamplingCalculations.txt"),
-        ### 09 downsampling
-        expand(os.path.join(config["analysis_name"]+os.sep+config["downsampling_log"], "{sample}_sorted_dedup_downsampled.txt"), sample=list(samples_r)),
-        ### 10 bam coverage files
-        expand(os.path.join(config["analysis_name"]+os.sep+config["bam_coverage_log"], "{sample}_downsampled.txt"), sample=list(samples_r)),
-        ## 11 peak calling
-        expand(os.path.join(config["analysis_name"]+os.sep+config["peaks_log"], "{sample}_downsampled.txt"), sample=list(samples_r)),
-        ###############################  end 01_upstream.smk  ################################
-        ################################### start 02_qc.smk ###################################
-        expand(os.path.join(config["analysis_name"]+os.sep+config["reads_qc"], "{sample_or}.html"), sample_or=list(origin_fastq)),
-        expand(os.path.join(config["analysis_name"]+os.sep+config["bowtie2_qc"], "{sample}_multiqc.html"), sample=list(samples_r)),
-        expand(os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_sorted_dedup_multiqc.html"), sample=list(samples_r)),
-        ###################################  end 02_qc.smk  ###################################
-        ################################ start 03_trackDb.smk #################################
-        os.path.join(config["analysis_name"]+os.sep+config["track"], "trackDb.txt"),
-        ################################  end 03_trackDb.smk  #################################
-        ################################ start 04_folders.smk #################################
-        os.path.join(config["analysis_name"]+os.sep+config["cleaning"], "moving.txt"),
-        ################################  end 04_folders.smk  #################################
+        final_targets,

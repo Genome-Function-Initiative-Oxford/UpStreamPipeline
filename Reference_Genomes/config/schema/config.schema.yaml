@@ -1,32 +1,44 @@
 $schema: "http://json-schema.org/draft-04/schema#"
 
 _yamldoc_title: Parameter Reference
-_yamldoc_description: All of the parameters available for tuning avocato may be found on this page. It is automatically generated from the general configuration template.
+_yamldoc_description: All of the parameters available for tuning this pipeline may be found on this page. It is automatically generated from the general configuration template.
 
 type: object
 
 properties:
-  analysis_name: 
+  analysis_name:
     type: string
 
-  genome: 
+  genome:
     type: string
-    enum: [hg19, hg38, mm9, mm10, mm39]
+    pattern: "^[A-Za-z0-9_]+$"
 
-  method: 
-    type: string
-    enum: [bowtie, bowtie2, bwa-mem2, star]
+  indexes:
+    type: array
+    items:
+      type: string
+      enum: [bowtie, bowtie2, bwa, bwa-mem2, star]
+    uniqueItems: true
 
-  move_output_files:
+  annotation:
     type: string
-    enum: ["True", "False"]
+    enum: ["", ncbiRefSeq, refGene, knownGene, ensGene]
 
-  output_dir: 
+  star_sjdb_overhang:
+    type: integer
+    minimum: 1
+
+  star_extra:
     type: string
 
-  tag_output_dir: 
+  folder_out:
     type: string
 
-  folder_out: 
-    type: string
-    
+required:
+  - analysis_name
+  - genome
+  - indexes
+  - annotation
+  - star_sjdb_overhang
+  - star_extra
+  - folder_out

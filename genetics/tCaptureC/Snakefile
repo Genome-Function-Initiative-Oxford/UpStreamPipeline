@@ -1,5 +1,12 @@
-import os, sys, glob
-import pandas as pd
+# Tiled Capture-C (Tiled-C) pipeline.
+# Steps: in silico digestion of the genome and HiC-Pro (alignment, valid pairs, raw and ICE-normalised contact
+# maps) for all samples (rules/01_hicpro.smk); a heatmap of the region of interest per sample and a virtual
+# Capture-C plot of the viewpoint (rules/02_plots.smk); a Juicebox .hic file per sample (rules/03_juicer.smk);
+# UCSC trackDb and, optionally, a track hub in the public folder (rules/04_trackDb.smk).
+# Inputs: paired-end fastq files in one sub-folder per sample of origin_fastq_folder, the genome fasta, chromosome
+# sizes and bowtie2 index, and the capture target BED (see config/analysis.yaml).
+
+import os, sys, re, glob
 from snakemake.utils import validate
 from snakemake.utils import min_version
 
@@ -9,26 +16,55 @@ configfile: "config/analysis.yaml"
 
 validate(config, schema="config/schema/config.schema.yaml")
 
-sample_names = glob.glob(config["origin_fastq_folder"]+os.sep+"*")
-sample_names = [s.split("/")[-1] for s in sample_names]
+# Samples: one sub-folder of origin_fastq_folder per sample, with <sample>_R1.fastq.gz and <sample>_R2.fastq.gz.
+sample_names = sorted(os.path.basename(s) for s in glob.glob(os.path.join(config["origin_fastq_folder"], "*")) if os.path.isdir(s))
+if not sample_names:
+    sys.exit("No sample folders found in origin_fastq_folder (%s)" % config["origin_fastq_folder"])
 
-include: "rules/01_digest.smk"
-include: "rules/02_hicpro_steps.smk"
-include: "rules/03_plotheatmap.smk"
-include: "rules/04_juicer.smk"
+# Output folders: HiC-Pro results (its own layout), heatmaps and virtual Capture-C plots, Juicebox (.hic) files, logs.
+ANALYSIS = config["analysis_name"]
+HICPRO   = os.path.join(ANALYSIS, "hic_pro")
+PLOTS    = os.path.join(ANALYSIS, "plots")
+JUICER   = os.path.join(ANALYSIS, "juicer")
+LOGS     = os.path.join(ANALYSIS, "logs")
+TRACK    = os.path.join(ANALYSIS, "track")
 
+GENOME     = config["genome_build"]
+# bin_size is a comma-separated list of resolutions (bp) for HiC-Pro; the heatmap and virtual Capture-C
+# resolutions must be among them, as their matrices are outputs of the hicpro rule.
+BIN_SIZES  = [b.strip() for b in str(config["bin_size"]).split(",")]
+for key in ["resolution_hp", "resolution_vc"]:
+    if str(config[key]) not in BIN_SIZES:
+        sys.exit("%s (%s) must be one of bin_size (%s)" % (key, config[key], config["bin_size"]))
+
+# HiC-Pro outputs used downstream (ontarget = interactions within the capture target).
+all_valid_pairs = os.path.join(HICPRO, "hic_results", "data", "{sample}", "{sample}.allValidPairs")
+iced_matrix     = os.path.join(HICPRO, "hic_results", "matrix", "{sample}", "iced", "{bin}", "{sample}_ontarget_{bin}_iced.matrix")
+bins_bed        = os.path.join(HICPRO, "hic_results", "matrix", "{sample}", "raw", "{bin}", "{sample}_ontarget_{bin}_abs.bed")
+
+# Restrict the wildcards to the known samples and bin sizes, so the file patterns can't match each other.
+wildcard_constraints:
+    sample="|".join(re.escape(s) for s in sample_names),
+    bin="|".join(BIN_SIZES),
+
+# Public folder for the .hic files and the UCSC track hub (only if public_output_dir is set in the config).
+public_folder = os.path.join(config["public_output_dir"], config["tag_public_output_dir"]) if config["public_output_dir"] else ""
+if public_folder and not config["hub_email"]:
+    sys.exit("hub_email must be set in the config when public_output_dir is set (UCSC requires a contact email in hub.txt)")
+
+include: "rules/01_hicpro.smk"
+include: "rules/02_plots.smk"
+include: "rules/03_juicer.smk"
+include: "rules/04_trackDb.smk"
+
+# Final targets: ICE matrices, heatmaps, virtual Capture-C plot, .hic files, trackDb and, with a public folder,
+# the public .hic files and track hub.
 rule all:
     input:
-        config["analysis_name"]+os.sep+"%s_%s.bed"%(config["genome_build"], config["restriction_enzyme"]),
-        config["analysis_name"]+os.sep+"config.txt",
-        config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"logs/HiC-Pro_step1.log",
-        config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"logs/HiC-Pro_step2.log",
-        expand(config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"plots/{sample}_HiCPlotter-py3.sh", sample=sample_names),
-        expand(config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"logs/{sample}_heatmap.log", sample=sample_names),
-        config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"logs/virtual_capture.log",
-        expand(config["analysis_name"]+os.sep+config["hic_pro_output_tag"]+os.sep+"logs/juicer_for_UCSC/{sample}.log", sample=sample_names),
-
-
-        
-
-
+        expand(iced_matrix, sample=sample_names, bin=BIN_SIZES),
+        expand(os.path.join(PLOTS, "{sample}_heatmap.png"), sample=sample_names),
+        virtual_capture_plot,
+        expand(os.path.join(JUICER, "{sample}.hic"), sample=sample_names),
+        os.path.join(TRACK, "trackDb.txt"),
+        [expand(os.path.join(public_folder, "{sample}.hic"), sample=sample_names),
+         os.path.join(public_folder, "hub.txt"), os.path.join(TRACK, "hub_url.txt")] if public_folder else [],

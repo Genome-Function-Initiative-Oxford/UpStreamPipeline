@@ -1,0 +1,96 @@
+$schema: "http://json-schema.org/draft-04/schema#"
+
+_yamldoc_title: Parameter Reference
+_yamldoc_description: All of the parameters available for tuning this pipeline may be found on this page. It is automatically generated from the general configuration template.
+
+type: object
+
+properties:
+  analysis_name:
+    type: string
+
+  fastq_home_dir:
+    type: string
+
+  concatenate_fastq:
+    type: string
+    enum: ["True", "False"]
+
+  restriction_enzyme:
+    type: string
+    enum: ["dpnii", "nlaiii"]
+
+  oligo_file:
+    type: string
+
+  exclusion_window:
+    type: integer
+    minimum: 0
+
+  genome_build:
+    type: string
+    pattern: "^[A-Za-z0-9_]+$"
+
+  genome_fasta:
+    type: string
+
+  bowtie_index:
+    type: string
+
+  plot_window:
+    type: integer
+    minimum: 1
+
+  plot_zoom_out:
+    type: number
+
+  plot_zoom_in:
+    type: number
+
+  plot_min_fragments:
+    type: integer
+    minimum: 0
+
+  bigDataUrl:
+    type: string
+
+  public_output_dir:
+    type: string
+
+  tag_public_output_dir:
+    type: string
+
+  hub_email:
+    type: string
+
+  trim_galore_extra:
+    type: string
+
+  bowtie_extra:
+    type: string
+
+  keep_intermediate_files:
+    type: string
+    enum: ["True", "False"]
+
+required:
+  - analysis_name
+  - fastq_home_dir
+  - concatenate_fastq
+  - restriction_enzyme
+  - oligo_file
+  - exclusion_window
+  - genome_build
+  - genome_fasta
+  - bowtie_index
+  - plot_window
+  - plot_zoom_out
+  - plot_zoom_in
+  - plot_min_fragments
+  - bigDataUrl
+  - public_output_dir
+  - tag_public_output_dir
+  - hub_email
+  - trim_galore_extra
+  - bowtie_extra
+  - keep_intermediate_files

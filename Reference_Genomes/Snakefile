@@ -1,3 +1,11 @@
+# Reference_Genomes: download a UCSC genome (fasta, chromosome sizes and, optionally, a gene annotation GTF)
+# and build the indexes listed in config "indexes" (bowtie, bowtie2, bwa, bwa-mem2, star).
+# Run from this folder: snakemake --configfile=config/analysis.yaml all --cores 8
+# List the UCSC genomes and their annotations with scripts/ucsc_genomes.py.
+
+import os
+import sys
+
 from snakemake.utils import validate
 from snakemake.utils import min_version
 
@@ -7,9 +15,23 @@ configfile: "config/analysis.yaml"
 
 validate(config, schema="config/schema/config.schema.yaml")
 
+GENOME     = config["genome"]
+ANNOTATION = config["annotation"]
+RESULTS    = os.path.join(config["analysis_name"], config["folder_out"])
+LOGS       = os.path.join(config["analysis_name"], "logs")
+GOLDENPATH = "https://hgdownload.soe.ucsc.edu/goldenPath/%s/bigZips" % GENOME
+
+if "star" in config["indexes"] and ANNOTATION == "":
+    sys.exit("The STAR index needs a gene annotation: set 'annotation' in the config "
+             "(see the available ones with: python scripts/ucsc_genomes.py --files %s)" % GENOME)
+
 include: "rules/01_genome.smk"
 
+# Fasta + .fai, chromosome sizes, GTF (if annotation is set) and one folder per index.
 rule all:
     input:
-        ### download and index a reference genome
-        os.path.join(config["analysis_name"]+os.sep+config['folder_out'], 'genome.txt'),
+        os.path.join(RESULTS, GENOME + ".fa"),
+        os.path.join(RESULTS, GENOME + ".fa.fai"),
+        os.path.join(RESULTS, GENOME + ".chrom.sizes"),
+        [os.path.join(RESULTS, "%s.%s.gtf" % (GENOME, ANNOTATION))] if ANNOTATION else [],
+        [os.path.join(RESULTS, index) for index in config["indexes"]],

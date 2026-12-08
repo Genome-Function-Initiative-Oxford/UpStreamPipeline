@@ -1,10 +1,13 @@
-#!/usr/bin/env
+#!/usr/bin/env python
 # coding: utf-8
 ############################################################
 #### Data pre-processing for plotting using HiCPlotter
 ############################################################
-# For more info on plotting see: [
-# HiCPlotter manual: https://gitee.com/simonjyoung/HiCPlotter/raw/master/HiCPlotterManual.pdf 
+# Crops the ICE-normalised HiC-Pro matrix of one sample to the region of interest and keeps only the values
+# between the lower and upper percentiles, as input for HiCPlotter (heatmap rule, rules/02_plots.smk).
+# Usage: pre_process_for_plotting.py <region chr:start-end> <sample> <HiC-Pro folder/> <plots folder>
+#                                    <resolution> <lower percentile> <upper percentile>
+# HiCPlotter manual: https://gitee.com/simonjyoung/HiCPlotter/raw/master/HiCPlotterManual.pdf
 # Emily Georgiades, May 2023
 
 import pandas as pd
@@ -18,8 +21,9 @@ print("Script started:",dt_string)
 
 
 ############################################################
-# Edit this to your region of interest (ROI) for plotting
+# Parameters (from the command line)
 ############################################################
+# The HiC-Pro folder must end with "/" (the paths below are appended to it).
 region                  = sys.argv[1]
 sample_name             = sys.argv[2]
 path_to_hic_results_dir = sys.argv[3]
@@ -27,24 +31,26 @@ path_to_plotting_dir    = sys.argv[4]
 resolution              = sys.argv[5]
 lowerPercentile         = int(sys.argv[6])
 upperPercentile         = int(sys.argv[7])
-output                  = sys.argv[8]
 ############################################################
+# Outputs (in path_to_plotting_dir): <sample>_heatmap_roi.matrix and <sample>_heatmap_roi.bed (input of HiCPlotter)
+# and <sample>_heatmap_params.txt (parameters and thresholds, also useful to set the colour range in UCSC).
+output_prefix = "%s/%s_heatmap" % (path_to_plotting_dir, sample_name)
 
 
-nlog = open("%s/pre_processing_log.txt"%path_to_plotting_dir, 'w')
-nlog.write("Choosen parameters:\n")
+# Parameters and thresholds are written to <sample>_heatmap_params.txt.
+nlog = open("%s_params.txt" % output_prefix, 'w')
+nlog.write("Chosen parameters:\n")
 nlog.write("region=%s\n"%region)
 nlog.write("sample_name=%s\n"%sample_name)
 nlog.write("path_to_hic_results_dir=%s\n"%path_to_hic_results_dir)
 nlog.write("path_to_plotting_dir=%s\n"%path_to_plotting_dir)
 nlog.write("resolution=%s\n"%resolution)
 nlog.write("lowerPercentile=%s\n"%lowerPercentile)
-nlog.write("upperPercentile=%s\n"%upperPercentile)
-nlog.write("output=%s\n\n"%output)
+nlog.write("upperPercentile=%s\n\n"%upperPercentile)
 
 
 ############################################################
-# Do not edit below! 
+# Region of interest
 ############################################################
 
 # Round the ROI values to nearest bin 
@@ -65,7 +71,7 @@ nlog.write("##########\n\n")
 nlog.write("Region to plot: %s\n"%regionBin)
 
 
-# Import the bed file which states the bin numbers
+# Import the bed file which states the bin numbers (HiC-Pro abs.bed: chr, start, end, bin number)
 bed = pd.read_csv('{}hic_results/matrix/{}/raw/{}/{}_ontarget_{}_abs.bed'.format(path_to_hic_results_dir,
                                                                                  sample_name,
                                                                                  resolution, 
@@ -83,7 +89,7 @@ nlog.write("start bin = %s\n"%startBin)
 nlog.write("end bin = %s\n"%endBin)
 
 
-# Import the matrix of interactions between the bins
+# Import the matrix of interactions between the bins (sparse, upper triangle: bin1, bin2, ICE-normalised count)
 matrix = pd.read_csv('{}hic_results/matrix/{}/iced/{}/{}_ontarget_{}_iced.matrix'.format(path_to_hic_results_dir,
                                                                        sample_name,
                                                                        resolution, 
@@ -93,16 +99,13 @@ matrix.columns = ('bin1', 'bin2','iced-int')
 
 
 
+# Keep the interactions with both bins in the ROI, and the bins of the ROI.
 ROImatrix = matrix[(matrix['bin1'] >= startBin) & (matrix['bin1'] <= endBin) & (matrix['bin2'] >= startBin) & (matrix['bin2'] <= endBin)]
 ROIbed = bed[(bed['bin'] >= startBin) & (bed['bin'] <= endBin)]
-ROIbed.to_csv('{}/{}_{}.{}.{}_{}res.bed'.format(path_to_plotting_dir,
-                                                sample_name, 
-                                                regionBin[0],
-                                                regionBin[1],
-                                                regionBin[2],
-                                                resolution), header=None, sep='\t', index=None)
+ROIbed.to_csv('%s_roi.bed' % output_prefix, header=None, sep='\t', index=None)
 
 
+# Percentile thresholds of the ROI values.
 lowerThreshold = np.percentile(ROImatrix['iced-int'], lowerPercentile) 
 upperThreshold = np.percentile(ROImatrix['iced-int'], upperPercentile) 
 
@@ -112,40 +115,14 @@ nlog.write("##########\n\n")
 nlog.write("lowerThreshold = %s\n"%lowerThreshold)
 nlog.write("upperThreshold = %s\n\n"%upperThreshold)
 nlog.write("Alternative percentage thresholds for manual setting in UCSC:\n")
-nlog.write("1:  %s\n")%np.percentile(ROImatrix['iced-int'], 1)
-nlog.write("2:  %s\n")%np.percentile(ROImatrix['iced-int'], 2)
-nlog.write("98: %s\n")%np.percentile(ROImatrix['iced-int'], 98)
-nlog.write("99: %s\n")%np.percentile(ROImatrix['iced-int'], 99)
+nlog.write("1:  %s\n" % np.percentile(ROImatrix['iced-int'], 1))
+nlog.write("2:  %s\n" % np.percentile(ROImatrix['iced-int'], 2))
+nlog.write("98:  %s\n" % np.percentile(ROImatrix['iced-int'], 98))
+nlog.write("99:  %s\n" % np.percentile(ROImatrix['iced-int'], 99))
 nlog.close()
 
+# Keep only the interactions between the two thresholds (values outside them are dropped from the matrix).
 ROImatrixThreshold = ROImatrix[(ROImatrix['iced-int'] >= lowerThreshold) & (ROImatrix['iced-int'] <= upperThreshold)]
-ROImatrixThreshold.to_csv('{}/{}_{}.{}.{}_{}res.matrix'.format(path_to_plotting_dir, 
-                                                               sample_name,
-                                                               regionBin[0],
-                                                               regionBin[1],
-                                                               regionBin[2],
-                                                               resolution), header=None, sep='\t', index=None)
+ROImatrixThreshold.to_csv('%s_roi.matrix' % output_prefix, header=None, sep='\t', index=None)
 
 print("Data pre-processed for plotting!")
-
-nfile = open(output, 'w')
-nfile.write("python {}/HiCPlotter-py3.py -f {}/{}_{}.{}.{}_{}res.matrix -chr {} -o {}_{}  -r {} -tri 1 -bed {}/{}_{}.{}.{}_{}res.bed -n {} -hmc 1 -ptr 1".format(
-        os.path.abspath("script"),
-        os.path.abspath(path_to_plotting_dir), 
-        sample_name,
-        regionBin[0],
-        regionBin[1],
-        regionBin[2],
-        resolution,
-        region[0],
-        sample_name,
-        resolution,
-        resolution,
-        os.path.abspath(path_to_plotting_dir), 
-        sample_name,
-        regionBin[0],
-        regionBin[1],
-        regionBin[2],
-        resolution,
-        sample_name))
-nfile.close()

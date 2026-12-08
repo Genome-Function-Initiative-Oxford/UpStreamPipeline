@@ -1,0 +1,28 @@
+# Jupyter / Python
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+
+# Snakemake run state
+.snakemake/
+
+# OS / editor
+.DS_Store
+*.swp
+
+# Pipeline analysis outputs (default analysis_name and output subfolders)
+analysis/
+results/
+QCs/
+logs/
+
+# SLURM job logs written by submit.sh (%j_%x.out / %j_%x.err)
+*.out
+*.err
+
+# Written at run time by tCaptureC (paths of the active environment)
+genetics/tCaptureC/script/HiC-Pro_3.1.0/config-system.txt
+
+# IDE settings
+.vscode/
+.idea/

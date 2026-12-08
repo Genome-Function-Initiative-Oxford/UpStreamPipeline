@@ -1,32 +1,74 @@
 ###################################################################################################################
+################################ CONFIGURATION FILE FOR REFERENCE_GENOMES #########################################
+###################################################################################################################
+#
+# Reference_Genomes downloads a genome from UCSC (fasta, chromosome sizes and, optionally, a gene annotation) and
+# builds the aligner indexes that the other pipelines need. Run it once per genome; the other pipelines then point
+# to its output folder.
+#
+# Which files each pipeline needs:
+#   CATCH-UP                         index "bowtie2" (or "bwa-mem2")
+#   Bulk-RNA-seq                     index "star" and an annotation (GTF)
+#   CaptureC                         index "bowtie", plus the fasta (always written)
+#   tCaptureC                        index "bowtie2", plus the fasta and chromosome sizes (always written)
+#   ChIP-Seq-Calibrated              its own combined genome (Build-Calibration-Genome), not this pipeline
+#
+# HOW TO RUN (no coding needed; run every command in a terminal, from the Reference_Genomes folder):
+#
+#   1. Only once: create the conda environment of this repository (see the main README):
+#          mamba env create --file=../envs/upstream.yml
+#
+#   2. Edit this file: genome, indexes and annotation. Keep the double quotes around text values, the square
+#      brackets around the list of indexes, and do not change the names on the left of ":".
+#      To see the genomes available on UCSC, or the annotations of one genome:
+#          conda activate upstream
+#          python scripts/ucsc_genomes.py mouse
+#          python scripts/ucsc_genomes.py --files mm39
+#
+#   3. Check without running anything (dry run): it lists the steps that would run, or says what is wrong:
+#          snakemake --configfile=config/analysis.yaml all --cores 8 -n
+#
+#   4. Run: edit submit.sh (fill in the <...> fields: partition, email, conda path) and submit it to the cluster
+#      (downloading and indexing take a few hours; STAR needs a lot of memory, about 32 GB for a mammalian genome):
+#          sbatch submit.sh
+#
+#   5. The files are in <analysis_name>/results/: <genome>.fa (+ .fai), <genome>.chrom.sizes, <genome>.<annotation>.gtf
+#      and one folder per index (e.g., bowtie2/<genome>, star/). Give these full paths in the configs of the other
+#      pipelines (e.g., aligner_dir: "/<full path>/hg38/results/bowtie2/hg38"). The logs are in <analysis_name>/logs/.
+#
+###################################################################################################################
+
+###################################################################################################################
 ############################################### User defined params ###############################################
 ###################################################################################################################
 
 
-### analysis_name: your analysis must have a unique name. This name will be both the name of your configuration file, and the name of the folder with all analysis
-analysis_name: "analysis"
+### analysis_name: name of the folder (created inside Reference_Genomes) with all the results; one folder per genome
+### is a good choice, e.g., "hg38"
+analysis_name: "hg38"
 
-### genome: which genome to download and index
-genome: "hg38" 
+### genome: UCSC name of the genome assembly (e.g., hg38, mm39, dm6, sacCer3, danRer11). Any assembly on UCSC goldenPath
+### can be used; list them with: python scripts/ucsc_genomes.py <species> (e.g., python scripts/ucsc_genomes.py mouse)
+genome: "hg38"
 
-### method: method-build for reference genome ('bowtie2' or 'bwa-mem2')
-method: "bowtie2"
+### indexes: indexes to build; list only the ones you need, any of: "bowtie", "bowtie2", "bwa", "bwa-mem2", "star"
+### (e.g., ["bowtie2"] for CATCH-UP and ChIP-Seq-Calibrated, ["star"] for Bulk-RNA-seq)
+indexes: ["bowtie2", "star"]
 
+### annotation: gene annotation (GTF) to download from goldenPath bigZips/genes: "ncbiRefSeq", "refGene", "knownGene", "ensGene"
+### or "" for none. It is needed by "star" and can be used by featureCounts in Bulk-RNA-seq. Not every genome has every
+### annotation: list the ones available with: python scripts/ucsc_genomes.py --files <genome>
+annotation: "ncbiRefSeq"
 
-###################################################################################################################
-################################################### Move folders ##################################################
-###################################################################################################################
+### star_sjdb_overhang: STAR --sjdbOverhang, ideally read length - 1 (100 works well in most cases)
+star_sjdb_overhang: 100
 
-### move_output_files: specify if you want to move output files ('True' or 'False')
-move_output_files: "False"
-### Specify the directory where final files must be moved (do not include final slash '/' at the end of the path)
-output_dir:        "" #<path-to-output-directory>
-### Specify name of new directory that will be created in the ouput directory
-tag_output_dir:    "" #<tag-output-directory>
+### star_extra: other options for STAR --runMode genomeGenerate (e.g., "--limitGenomeGenerateRAM 60000000000")
+star_extra: ""
+
 
 ###################################################################################################################
 ############################################## Folders (DO NOT touch) #############################################
 ###################################################################################################################
 
-folder_out: "results/"
-
+folder_out: "results"

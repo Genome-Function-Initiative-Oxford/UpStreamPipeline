@@ -1,0 +1,2 @@
+Sample1_conditionA	conditionA
+Sample1_conditionB	conditionB

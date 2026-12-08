@@ -1,0 +1,68 @@
+###################################################################################################################
+############################ CONFIGURATION FILE FOR BUILD-CALIBRATION-GENOME ######################################
+###################################################################################################################
+#
+# Build-Calibration-Genome joins the target genome (your cells) and the spike-in genome into one genome, with the
+# genome name added to every chromosome (e.g., mm39_chr1 and dm6_chr2L), and builds its bowtie2 index. Run it once
+# for each pair of genomes; ChIP-Seq-Calibrated aligns the reads to it (bowtie2_dir in its config).
+#
+# HOW TO RUN (no coding needed; run every command in a terminal, from the Build-Calibration-Genome folder):
+#
+#   1. Only once: create the conda environment of this repository (see the main README):
+#          mamba env create --file=../../../envs/upstream.yml
+#
+#   2. Download the fasta file of each genome, e.g. from UCSC (the .fa.gz file can be used as it is):
+#          wget https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.fa.gz
+#          wget https://hgdownload.soe.ucsc.edu/goldenPath/dm6/bigZips/dm6.fa.gz
+#
+#   3. Edit this file: write the full path and the name of each genome. Keep the double quotes around the values,
+#      keep the 4 spaces before "fa:" and "name:", and do not change the names on the left of ":".
+#
+#   4. Check without running anything (dry run):
+#          conda activate upstream
+#          snakemake --configfile=config/analysis.yaml all --cores 1 -n
+#
+#   5. Run: edit submit.sh (fill in the <...> fields: partition, email, conda path) and submit it to the cluster
+#      (building the index takes a few hours and needs a lot of memory):
+#          sbatch submit.sh
+#
+#   6. The combined genome and its index are in <analysis_name>/results/01_custom_genome/: give
+#      "<full path of that folder>/<genome1 name>.<genome2 name>" (e.g., ".../01_custom_genome/mm39.dm6") as
+#      bowtie2_dir in the ChIP-Seq-Calibrated config. The log is in <analysis_name>/logs/.
+#
+###################################################################################################################
+
+###################################################################################################################
+############################################### User defined params ###############################################
+###################################################################################################################
+
+
+### analysis_name: name of the folder (created inside Build-Calibration-Genome) where the genome is written, without
+### spaces, e.g. "mm39_dm6"
+analysis_name: "analysis"
+
+### genome1: target genome (the cells you study)
+genome1:
+    ### fa: full path of the downloaded genome fasta file (.fa or .fa.gz), e.g. "/path/to/myproject/genomes/mm39.fa.gz"
+    ### (download it from https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.fa.gz)
+    fa:   "" #<path-to-first-fasta-file>
+    ### name: genome name, added to every chromosome name (chr1 -> mm39_chr1). Use the same value as "genome" in the
+    ### ChIP-Seq-Calibrated config (hg19, hg38, mm9, mm10 or mm39).
+    name: "" #<first-genome-name> e.g., "mm39"
+
+### genome2: spike-in genome (the chromatin added to every sample)
+genome2:
+    ### fa: full path of the downloaded spike-in fasta file (.fa or .fa.gz), e.g. "/path/to/myproject/genomes/dm6.fa.gz"
+    ### (download it from https://hgdownload.soe.ucsc.edu/goldenPath/dm6/bigZips/dm6.fa.gz)
+    fa:   "" #<path-to-second-fasta-file>
+    ### name: genome name, added to every chromosome name (chr2L -> dm6_chr2L). Use the same value as "spikein" in the
+    ### ChIP-Seq-Calibrated config. The two names must be different and neither can contain the other (e.g., "mm39"
+    ### and "dm6" are fine, "hg38" and "hg38v2" are not).
+    name: "" #<second-genome-name> e.g., "dm6"
+
+
+###################################################################################################################
+############################################## Folders (DO NOT touch) #############################################
+###################################################################################################################
+
+custom_bowtie2_dir: "results/01_custom_genome"

@@ -8,8 +8,13 @@
 #SBATCH --output=%j_%x.out
 #SBATCH --error=%j_%x.err
 
+# SLURM template for CATCH-UP: fill in the <...> fields and the path of the conda installation, then
+# submit from this folder with: sbatch submit.sh
+
 source /path/to/baseenv/bin/activate upstream
 
-# select and edit the config file accordingly
+# Edit config/analysis.yaml (or pass another config file) before submitting.
+# The first command removes a stale lock left by a killed run; the second runs the pipeline and
+# re-runs the jobs that did not finish.
 snakemake --configfile=config/analysis.yaml all --cores 2 --unlock
-snakemake --configfile=config/analysis.yaml all --cores 2 --rerun-incomplete
+snakemake --configfile=config/analysis.yaml all --cores 2 --resources mem_mb=64000 --rerun-incomplete

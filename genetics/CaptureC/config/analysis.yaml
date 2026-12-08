@@ -1,0 +1,142 @@
+###################################################################################################################
+################################### CONFIGURATION FILE FOR NG CAPTURE-C ANALYSIS ##################################
+###################################################################################################################
+#
+# CaptureC analyses Next-Generation Capture-C data: for each capture point (e.g., a promoter), it finds the reads
+# captured by its oligo and counts where in the genome the other end of each read comes from (reporters). It writes
+# reports, bigWig tracks, plots comparing the conditions and UCSC tracks.
+#
+# HOW TO RUN (no coding needed; run every command in a terminal, from the CaptureC folder):
+#
+#   1. Only once: create the conda environment of this repository (see the main README):
+#          mamba env create --file=../../envs/upstream.yml
+#      and build the genome fasta and its bowtie (v1) index with Reference_Genomes (in this repository).
+#
+#   2. Put the paired-end fastq files in one folder, named <name>_R1.fastq.gz and <name>_R2.fastq.gz, and list
+#      them in the text files of the CaptureC folder (one name per line, no empty lines, no spaces):
+#        - 1_fastqfile_home_dir.txt: every fastq file WITHOUT _R1.fastq.gz / _R2.fastq.gz, e.g.:
+#              Sample1_conditionA_L001
+#        - 2_fastqfile_concat.txt (only with concatenate_fastq: "True"): the name each group of files is joined
+#          into, e.g. "Sample1_conditionA" joins Sample1_conditionA_L001 and Sample1_conditionA_L002.
+#        - prefix_sample.txt: the conditions compared in the plots (at least two), one per line: a pattern matching
+#          the names of its samples, a TAB, and the name of the condition, e.g.:
+#              Sample*_conditionA<TAB>conditionA
+#      Files ending in _001.fastq.gz or .fq.gz can be renamed with: python modify_fastq_names.py <fastq folder>
+#
+#   3. Prepare the oligo file, as described below at oligo_file.
+#
+#   4. Edit this file: replace every value written as <...> and check the others. Rules:
+#        - keep the double quotes around text values, e.g. "hg38";
+#        - yes/no options are written "True" or "False", with the quotes and the capital letter;
+#        - write full paths (starting with /) and no "/" at the end of a folder;
+#        - do not change the names on the left of ":".
+#
+#   5. Check without running anything (dry run): it lists the steps that would run, or says what is wrong:
+#          conda activate upstream
+#          snakemake --configfile=config/analysis.yaml all --cores 8 -n
+#
+#   6. Run: edit submit.sh (fill in the <...> fields: partition, email, conda path) and submit it to the cluster:
+#          sbatch submit.sh
+#
+#   7. The results are in the folder named as analysis_name (below): results/ (reports and bigWigs of each sample
+#      and capture point, plots in results/07_CCplot), track/ (UCSC tracks) and logs/ (one log per step: look here
+#      if a step fails). The README describes every output. If the run stops (e.g., time limit), submit it again:
+#      it continues from where it stopped.
+#
+###################################################################################################################
+
+### analysis_name: name of the folder (created inside CaptureC) where all the results are written. Use a new name for
+### each analysis, without spaces, e.g. "CaptureC_globin_2026"
+analysis_name: "analysis"
+
+### fastq_home_dir: folder of the paired-end fastq files (<name>_R1.fastq.gz and <name>_R2.fastq.gz), listed in
+### 1_fastqfile_home_dir.txt without _R1/_R2 and .fastq.gz
+fastq_home_dir: "<path-to-fastq-files-directory>"
+
+### concatenate_fastq: "True" to join the fastq files (e.g., lanes) of each prefix listed in 2_fastqfile_concat.txt
+### (a prefix joins the files named <prefix>_*), "False" to analyse each fastq of 1_fastqfile_home_dir.txt
+concatenate_fastq: "False"
+
+### restriction_enzyme: enzyme of the Capture-C library: "dpnii" (ligation site GATC) or "nlaiii" (CATG)
+restriction_enzyme: "dpnii"
+
+### oligo_file: capture oligos, one capture point per line (tab separated, no header), with 9 columns:
+###   1. name of the capture point (no spaces)  2. chr  3. start  4. end  (capture fragment)
+###   5. chr  6. start  7. end  (proximity exclusion around the capture fragment)  8. SNP position  9. SNP base
+### or with the first 4 columns only: the proximity exclusion is then the capture fragment +/- exclusion_window bp.
+### Chromosomes with or without "chr".
+oligo_file: "<path-to-oligo-file>"
+### exclusion_window: proximity exclusion (bp each side of the capture fragment) for an oligo file with 4 columns
+exclusion_window: 1000
+
+#############################
+# GENOME (e.g., built with Reference_Genomes in this repository, with "bowtie" in its indexes)
+#############################
+
+### genome_build: UCSC name of the genome (e.g., "hg38", "mm39")
+genome_build: "hg38"
+### genome_fasta: genome fasta, e.g., "/<path>/results/hg38.fa"
+genome_fasta: "/<path>/results/hg38.fa"
+### bowtie_index: bowtie (v1) index prefix, e.g., "/<path>/results/bowtie/hg38"
+bowtie_index: "/<path>/results/bowtie/hg38"
+
+#############################
+# PLOTS (CCplot, one plot per capture point; conditions defined in prefix_sample.txt, at least two)
+#############################
+
+### plot_window: window (bp) in which the signal is averaged (and compared with PyDESeq2)
+plot_window: 900
+### plot_zoom_out, plot_zoom_in: the plots extend as far as the windowed signal varies more than these values
+### (zoomOut.pdf: wide region; zoomIn.pdf: close to the capture point)
+plot_zoom_out: 1
+plot_zoom_in: 10
+### plot_min_fragments: capture points with fewer reporter fragments (in any sample) are not plotted
+plot_min_fragments: 1000
+
+
+
+#############################
+# UCSC (windowed bigWigs of each capture point in <analysis_name>/track/trackDb.txt)
+#############################
+
+### bigDataUrl: web address (URL) of the public folder (public_output_dir/tag_public_output_dir), used in trackDb.txt:
+### each track points to <bigDataUrl>/<file> (e.g., "https://<web-server>/<public-folder>/<tag>")
+bigDataUrl: "https://<path>"
+
+
+
+###################################################################################################################
+############################################ Public folder (Optional) ##############################################
+###################################################################################################################
+
+### public_output_dir: public directory where the windowed bigWigs are copied, together with a UCSC track hub
+### (hub.txt): paste <bigDataUrl>/hub.txt in UCSC (My Data > Track Hubs > Connected Hubs). Do not include final slash
+### '/' at the end of the path. Leave it empty ("") if you do not have access to a public folder.
+public_output_dir:     ""
+### tag_public_output_dir: name of the new directory created inside public_output_dir (also the name of the UCSC hub)
+tag_public_output_dir: "<tag-output-directory>"
+### hub_email: contact email written in the UCSC hub (hub.txt), required by UCSC when public_output_dir is set
+hub_email:             ""
+
+
+
+###################################################################################################################
+######################################### Optional rule params (Optional) #########################################
+###################################################################################################################
+
+### trim_galore_extra: extra Trim Galore parameters
+trim_galore_extra: ""
+
+### bowtie_extra: bowtie parameters (-m 2: reads aligning more than twice are discarded; --best --strata: best
+### alignment only)
+bowtie_extra: "-m 2 --best --strata --chunkmb 256"
+
+
+
+###################################################################################################################
+######################################## Intermediate files (Optional) ############################################
+###################################################################################################################
+
+### keep_intermediate_files: "False" (default) = intermediate files are deleted as soon as no step needs them
+### (fastq links, concatenated, trimmed, combined (FLASH) and digested fastq). "True" = keep everything.
+keep_intermediate_files: "False"

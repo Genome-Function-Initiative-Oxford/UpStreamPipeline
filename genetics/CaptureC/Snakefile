@@ -1,0 +1,77 @@
+# NG Capture-C pipeline: paired-end fastq -> (optional lane concatenation) -> Trim Galore -> FLASH ->
+# in silico digestion at the ligation site -> bowtie (v1) -> CCanalyser (reporter counts of each capture point)
+# -> CCplot (plots and PyDESeq2 comparison of the conditions) and UCSC tracks (optional public track hub).
+# Inputs: config/analysis.yaml, 1_fastqfile_home_dir.txt, 2_fastqfile_concat.txt (concatenate_fastq "True"),
+# prefix_sample.txt (conditions for the plots), the capture oligo file, the genome fasta and its bowtie index.
+# Run from this folder: snakemake --configfile=config/analysis.yaml all --cores 8
+
+import os, sys, re
+import pandas as pd
+from snakemake.utils import validate
+from snakemake.utils import min_version
+
+min_version("7.0.0")
+
+configfile: "config/analysis.yaml"
+
+validate(config, schema="config/schema/config.schema.yaml")
+
+# Ligation site of each restriction enzyme (the enzyme cuts in it: DpnII ^GATC, NlaIII CATG^)
+LIGATION_SITES = {"dpnii": "GATC", "nlaiii": "CATG"}
+ENZYME = config["restriction_enzyme"]
+SITE   = LIGATION_SITES[ENZYME]
+GENOME = config["genome_build"]
+
+# Output folders
+ANALYSIS = config["analysis_name"]
+RESULTS  = os.path.join(ANALYSIS, "results")
+LOGS     = os.path.join(ANALYSIS, "logs")
+READS    = os.path.join(RESULTS, "01_reads")
+TRIMMING = os.path.join(RESULTS, "02_trim_galore")
+FLASH    = os.path.join(RESULTS, "03_flash")
+DIGEST   = os.path.join(RESULTS, "04_capture_digester")
+BOWTIE   = os.path.join(RESULTS, "05_bowtie")
+ANALYSER = os.path.join(RESULTS, "06_CCanalyser")
+PLOTS    = os.path.join(RESULTS, "07_CCplot")
+TRACK    = os.path.join(ANALYSIS, "track")
+
+# Samples: fastq files listed in 1_fastqfile_home_dir.txt (<name>_R1/_R2.fastq.gz in fastq_home_dir); with
+# concatenate_fastq "True", the samples are the prefixes of 2_fastqfile_concat.txt, each joining its fastq files.
+def read_list(path):
+    with open(path) as fh:
+        return [line.strip() for line in fh if line.strip()]
+
+fastq_names = read_list("1_fastqfile_home_dir.txt")
+samples = read_list("2_fastqfile_concat.txt") if config["concatenate_fastq"] == "True" else fastq_names
+
+# Capture points: first column of the oligo file
+oligo_names = [line.split()[0] for line in open(config["oligo_file"]) if line.strip()]
+
+# Intermediate files (fastq links, concatenated/trimmed/combined/digested fastq) are deleted as soon as no step needs
+# them; keep_intermediate_files: "True" (or snakemake --notemp) keeps them.
+def intermediate(path):
+    return path if config["keep_intermediate_files"] == "True" else temp(path)
+
+# Wildcards limited to the listed names, so that names containing "_" are not split in the wrong place.
+wildcard_constraints:
+    sample="|".join(re.escape(s) for s in samples),
+    fastq="|".join(re.escape(f) for f in fastq_names),
+    capture="|".join(re.escape(o) for o in oligo_names),
+
+# Public folder for the bigWigs and the UCSC track hub (only if public_output_dir is set in the config).
+public_folder = os.path.join(config["public_output_dir"], config["tag_public_output_dir"]) if config["public_output_dir"] else ""
+if public_folder and not config["hub_email"]:
+    sys.exit("hub_email must be set in the config when public_output_dir is set (UCSC requires a contact email in hub.txt)")
+
+include: "rules/01_preparation.smk"
+include: "rules/02_analyser.smk"
+include: "rules/03_trackDb.smk"
+
+# Final targets: the report of each sample, the status of each capture point (CCplot), the UCSC trackDb and,
+# with public_output_dir set, the track hub.
+rule all:
+    input:
+        expand(os.path.join(ANALYSER, "{sample}", "{sample}_report_CC3.txt"), sample=samples),
+        os.path.join(PLOTS, "capture_points.txt"),
+        os.path.join(TRACK, "trackDb.txt"),
+        [os.path.join(public_folder, "hub.txt"), os.path.join(TRACK, "hub_url.txt")] if public_folder else [],

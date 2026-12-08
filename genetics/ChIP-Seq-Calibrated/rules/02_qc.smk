@@ -1,4 +1,8 @@
+# QC rules: FastQC of the original fastq files, samtools stats and MultiQC of each sample after the alignment
+# (03_bowtie2) and after marking duplicates (05_duplicates). Reports go to <analysis_name>/QCs/.
+
 rule fastq_fastqc:
+    # FastQC of each original fastq file.
     input:
         os.path.join(config["analysis_name"]+os.sep+config["reads"], "{sample_or}.fastq.gz"),
     output:
@@ -13,6 +17,7 @@ rule fastq_fastqc:
         
         
 rule bowtie2_stats:
+    # samtools stats of the aligned BAM (after the multi-mapping and samtools_filtering_extra filters).
     input:
         bam=os.path.join(config["analysis_name"]+os.sep+config["bowtie2"], "{sample}.bam"),
     output:
@@ -26,6 +31,7 @@ rule bowtie2_stats:
 
         
 rule bowtie2_multiqc:
+    # MultiQC report of the samtools stats above, one per sample.
     input:
         os.path.join(config["analysis_name"]+os.sep+config["bowtie2_qc"], "{sample}_stats.txt"),
     output:
@@ -39,6 +45,7 @@ rule bowtie2_multiqc:
         
         
 rule sorted_dedup_stats:
+    # samtools stats of the BAM after marking duplicates.
     input:
         bam=os.path.join(config["analysis_name"]+os.sep+config["duplicates"], "{sample}_sorted_dedup.bam"),
     output:
@@ -52,6 +59,7 @@ rule sorted_dedup_stats:
 
         
 rule sorted_dedup_multiqc:
+    # MultiQC report of the samtools stats above, one per sample.
     input:
         os.path.join(config["analysis_name"]+os.sep+config["duplicates_qc"], "{sample}_sorted_dedup_stats.txt"),
     output:
